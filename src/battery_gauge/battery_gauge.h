@@ -48,6 +48,13 @@ class BatteryGauge
          */
         static void set_wheel_instance(Wheel* wheel){ BatteryGauge::get_instance()->_wheel = wheel;  }
 
+        /**
+         * @brief The last battery status received from the gauge, for the status report. 
+         * @remarks Written by the battery gauge task and read from loop(): copy it before use.
+         */
+        BatteryStatus_t last_battery_status;
+        bool has_battery_status = false;
+
     protected:
 
         /**

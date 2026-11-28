@@ -97,6 +97,14 @@ class Wheel
          * @brief Map containing the available commands for the CNC router 
          */
         static std::unordered_map<uint8_t, Command_t> Commands;
+
+        /**
+         * @brief When true, the wheel sends a Grbl jog cancel (0x85) before the first jog after a change of 
+         * direction or axis, so jogs still queued in the controller for the old direction do not run on. 
+         * Set from the configuration (Config::cancel_jog_on_change). Leave it off when the bridge sits in the 
+         * path: it merges opposite jogs and bounds what is in flight by itself.
+         */
+        static volatile bool cancel_jog_on_change;
         
 
         /**
@@ -137,10 +145,11 @@ class Wheel
          * @brief Writes a status message to the display
          * @param format - the format string
          * @param ... - variable argument list  
+         * @remarks The message is formatted into a fixed 96 byte stack buffer before the display lock is taken 
+         * (longer messages are truncated; the status line only fits about 50 characters anyway). The arguments 
+         * must be plain C types: pass a String as s.c_str(), never as s.
          */
-        void write_status_message(const String &format, ...);
-
-                TaskHandle_t _wheelRunner;
+        void write_status_message(const String &format, ...);    
 
     protected:
 
@@ -181,6 +190,25 @@ class Wheel
         static void ems_change_runner(void* args);
 
         /**
+         * @brief Interrupt trampoline for the axis selector GPIOs. Registered with attachInterruptArg, so no 
+         * std::function / std::bind object is involved in the interrupt path.
+         * @param arg - pointer to the Wheel instance.
+         */
+        static void IRAM_ATTR isr_axis_change(void* arg);
+
+        /**
+         * @brief Interrupt trampoline for the emergency shutdown GPIO.
+         * @param arg - pointer to the Wheel instance.
+         */
+        static void IRAM_ATTR isr_ems_change(void* arg);
+
+        /**
+         * @brief Interrupt trampoline for the quadrature encoder GPIOs.
+         * @param arg - pointer to the Wheel instance.
+         */
+        static void IRAM_ATTR isr_encoder_change(void* arg);
+
+        /**
          * @brief Event handler monitoring the Axus GPIOs 
          */
         void IRAM_ATTR handle_axis_change(); 
@@ -212,7 +240,7 @@ class Wheel
 
         TaskHandle_t _extendedGPIOWatcher;
         TaskHandle_t _displayRunner;
-
+        TaskHandle_t _wheelRunner;
         TaskHandle_t _emsChangeRunner;
 
         SemaphoreHandle_t _display_mutex;

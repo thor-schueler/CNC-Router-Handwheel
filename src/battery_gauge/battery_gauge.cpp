@@ -25,6 +25,7 @@ POSSIBILITY OF SUCH DAMAGE.
 
 #include "battery_gauge.h"
 #include "../logging/SerialLogger.h"
+#include "../status/stack_watch.h"
 
     
 BatteryGauge* BatteryGauge::_instance = nullptr;
@@ -58,6 +59,7 @@ BatteryGauge::BatteryGauge()
     max17048_init();
     Logger.Info(F("....Starting Battery Gauge Task"));
     xTaskCreatePinnedToCore(runner, "battery_gauge", 2304, this, 1, &_task_handle, 1);
+    StackWatch::add("battery_gauge", _task_handle, 2304);
     Logger.Info(F("Battery Gauge initialization complete."));
 }
 
@@ -105,14 +107,14 @@ void BatteryGauge::runner(void* args)
         _this->_status.time_to_empty =  c_rate < -0.1f ? soc /c_rate * -3600.0f : (soc <= 3 ? 0 : INFINITY); // in seconds
         _this->_status.time_to_full = c_rate > 0.1f ? (100-soc) /c_rate * 3600.0f : (soc >= 99.5 ? 0 : INFINITY); // in seconds
         _this->_status.battery_present = (vcell > 2500 && status != 0xFFFF) || !(c_pin && d_pin);
-        _this->print_status();
+        _this->last_battery_status = _this->_status;
+        _this->has_battery_status = true;
 
         if(_this->_wheel != nullptr)
         {
             _this->_wheel->write_battery_status(_this->_status);
         }
-        Logger.Info_f(F("Battery Gauge Stack Usage: %d"), uxTaskGetStackHighWaterMark(_this->_task_handle));
-        vTaskDelay(pdMS_TO_TICKS(5000));
+        vTaskDelay(pdMS_TO_TICKS(10000));
     }
 }
 
@@ -133,22 +135,6 @@ void BatteryGauge::print_status()
     Logger.Info_f(F("...Charging Complete: %s"), g->_status.carge_complete ? "Yes" : "No");
     Logger.Info_f(F("...Low Battery: %s"), g->_status.low_battery ? "Yes" : "No");
     Logger.Info_f(F("...Battery Present: %s"), g->_status.battery_present ? "Yes" : "No");
-    //if(wheel != nullptr && wheel->_bt != nullptr && wheel->_bt->hasClient())
-    //{
-    //    wheel->_bt->printf(
-    //        "Battery Status:\n  Voltage: %.2f mV\n  State of Charge: %d%%\n  C-Rate: %.2f %%/h\n  Time to Empty: %s\n  Time to Full: %s\n  External Power: %s\n  Charging: %s\n  Charging Complete: %s\n  Low Battery: %s\n  Battery Present: %s\n",
-    //        g->_status.vcell,
-    //        g->_status.state_of_charge,
-    //        g->_status.c_rate,
-    //        isinf(g->_status.time_to_empty) ? "inf" : String(g->_status.time_to_empty / 3600.0f, 2) + "h",
-    //        isinf(g->_status.time_to_full) ? "inf" : String(g->_status.time_to_full / 3600.0f, 2) + "h",
-    //        g->_status.external_power ? "Yes" : "No",
-    //        g->_status.charging ? "Yes" : "No",
-    //        g->_status.carge_complete ? "Yes" : "No",
-    //        g->_status.low_battery ? "Yes" : "No",
-    //        g->_status.battery_present ? "Yes" : "No"
-    //    );
-    //}
 }
 
 /**

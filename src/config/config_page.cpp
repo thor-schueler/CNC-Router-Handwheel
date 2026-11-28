@@ -14,6 +14,9 @@ const char *PARAM_INPUT_bt_device_name = "BT_DEVICE_NAME";
 const char *PARAM_INPUT_hostname = "HOSTNAME";
 const char *PARAM_INPUT_enable_wifi = "ENABLE_WIFI";
 const char *PARAM_INPUT_enable_bt = "ENABLE_BT";
+const char *PARAM_INPUT_cancel_jog = "CANCEL_JOG";
+const char *PARAM_INPUT_suppress_logging = "SUPPRESS_LOGGING";
+const char *PARAM_INPUT_suppress_status = "SUPPRESS_STATUS";
 
 /**
  * @brief Static web server object.
@@ -64,17 +67,15 @@ bool Config::Connect_Wifi()
       {
         this->wifi_connected = true;
         Logger.Info("");
-        Logger.Info_f(F("WiFi connected to %s"), ssid);
+        Logger.Info_f(F("WiFi connected to %s"), ssid.c_str());
         Logger.Info_f(F("IP address: %s"), WiFi.localIP().toString().c_str());
         digitalWrite(LED_BUILTIN, LOW); 
         return true;
       }
-      //Serial.print(".");
-      //Serial.flush();
     }
     if (!WiFi.isConnected())
     {
-      Logger.Error_f(F("Could not connect to WIFI %s..."), ssid);
+      Logger.Error_f(F("Could not connect to WIFI %s..."), ssid.c_str());
       return false;
     }
   }
@@ -102,11 +103,8 @@ void Config::InitializeTime()
   while (now < UNIX_TIME_NOV_13_2017)
   {
     delay(500);
-    //Serial.print(".");
-    //Serial.flush();
     now = time(nullptr);
   }
-  //Serial.println("");
   Logger.Info("Time initialized!");
 }
 
@@ -127,6 +125,9 @@ void Config::Print()
   Logger.Info_f(F("Enable Bluetooth: %s"), this->enable_bt ? F("Yes") : F("No"));
   Logger.Info_f(F("Bluetooth Device Name: %s"), this->bt_device_name.c_str());
   Logger.Info_f(F("Serial Baud Rate: %u"), baud_rate);
+  Logger.Info_f(F("Cancel jog on direction change: %s"), this->cancel_jog_on_change ? F("Yes") : F("No"));
+  Logger.Info_f(F("Suppress logging: %s"), this->suppress_logging ? F("Yes") : F("No"));
+  Logger.Info_f(F("Suppress status: %s"), this->suppress_status ? F("Yes") : F("No"));
   Logger.Info(F("Configured Commands:"));
   for(int idx=0; idx<12; idx++)
     if(Commands[idx]._name_on != "")
@@ -182,6 +183,12 @@ void Config::StartAP()
     }
     this->enable_wifi = request->hasParam(PARAM_INPUT_enable_wifi, true);
     this->enable_bt = request->hasParam(PARAM_INPUT_enable_bt, true);
+    this->cancel_jog_on_change = request->hasParam(PARAM_INPUT_cancel_jog, true);
+    Wheel::cancel_jog_on_change = this->cancel_jog_on_change;     // takes effect at once, no restart needed
+    this->suppress_logging = request->hasParam(PARAM_INPUT_suppress_logging, true);
+    this->suppress_status = request->hasParam(PARAM_INPUT_suppress_status, true);
+    HostLink::instance().set_suppress_logs(this->suppress_logging);       // also at once
+    HostLink::instance().set_suppress_status(this->suppress_status);
     for (int i = 0; i < params_amount; i++)
     {
       const AsyncWebParameter *p = request->getParam(i);
@@ -281,6 +288,9 @@ String Config::processor(const String &var)
   if (var == "HOSTNAME") return this->hostname;  
   if (var == "ENABLE_WIFI") return this->enable_wifi ? F("checked") : F("");
   if (var == "ENABLE_BT") return this->enable_bt ? F("checked") : F("");
+  if (var == "CANCEL_JOG") return this->cancel_jog_on_change ? F("checked") : F("");
+  if (var == "SUPPRESS_LOGGING") return this->suppress_logging ? F("checked") : F("");
+  if (var == "SUPPRESS_STATUS") return this->suppress_status ? F("checked") : F("");
   if (std::regex_match(var.c_str(), match, pattern))
   { 
     if (match[1].matched)
@@ -360,6 +370,10 @@ void Config::read_values_from_eeprom(bool print)
     this->ssid = String(d["ssid"].as<String>());
     this->password = String(d["pwd"].as<String>());
     this->baud_rate = d["speed"];
+    this->cancel_jog_on_change = d["cancel_jog"] | false;     // absent in configurations saved by older firmware
+    Wheel::cancel_jog_on_change = this->cancel_jog_on_change;
+    this->suppress_logging = d["suppress_logging"] | false;   // absent in configurations saved by older firmware
+    this->suppress_status = d["suppress_status"] | false;
     int idx=0;
     for (JsonObject command : d["commands"].as<JsonArray>()) 
     {
@@ -427,6 +441,9 @@ void Config::write_values_to_eeprom()
   config["ssid"] = this->ssid;
   config["pwd"] = this->password;
   config["speed"] = this->baud_rate;
+  config["cancel_jog"] = this->cancel_jog_on_change;
+  config["suppress_logging"] = this->suppress_logging;
+  config["suppress_status"] = this->suppress_status;
   JsonArray commands = config["commands"].to<JsonArray>();
   for(int i=0; i<12; i++)
   {
@@ -452,4 +469,3 @@ void Config::write_values_to_eeprom()
   values_saved = true;  
 }
 #pragma endregion
-

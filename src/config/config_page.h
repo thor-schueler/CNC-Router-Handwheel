@@ -120,6 +120,24 @@ class Config
     String ssid = "";
 
 
+    /**
+     * @brief Whether the wheel sends a jog cancel (0x85) when the direction or axis changes. Off by default. 
+     * Mirrored into Wheel::cancel_jog_on_change.
+     */
+    bool cancel_jog_on_change = false;
+
+    /**
+     * @brief Whether log lines are kept off the host link (USB and Bluetooth). Off by default. Apply with 
+     * HostLink::instance().set_suppress_logs(suppress_logging); the config page does so on save.
+     */
+    bool suppress_logging = false;
+
+    /**
+     * @brief Whether the periodic (MSG, [HW:...]) status report is kept off the host link. Off by default. Apply with 
+     * HostLink::instance().set_suppress_status(suppress_status); the config page does so on save.
+     */
+    bool suppress_status = false;
+
     uint32_t baud_rate = 115200;
     std::unordered_map<uint8_t, Command_t> Commands;
 
