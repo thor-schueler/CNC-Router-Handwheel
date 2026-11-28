@@ -137,6 +137,9 @@ class Wheel
          * @brief Writes a status message to the display
          * @param format - the format string
          * @param ... - variable argument list  
+         * @remarks The message is formatted into a fixed 96 byte stack buffer before the display lock is taken 
+         * (longer messages are truncated; the status line only fits about 50 characters anyway). The arguments 
+         * must be plain C types: pass a String as s.c_str(), never as s.
          */
         void write_status_message(const String &format, ...);    
 
@@ -177,6 +180,25 @@ class Wheel
          * @param args - pointer to task arguments 
          */
         static void ems_change_runner(void* args);
+
+        /**
+         * @brief Interrupt trampoline for the axis selector GPIOs. Registered with attachInterruptArg, so no 
+         * std::function / std::bind object is involved in the interrupt path.
+         * @param arg - pointer to the Wheel instance.
+         */
+        static void IRAM_ATTR isr_axis_change(void* arg);
+
+        /**
+         * @brief Interrupt trampoline for the emergency shutdown GPIO.
+         * @param arg - pointer to the Wheel instance.
+         */
+        static void IRAM_ATTR isr_ems_change(void* arg);
+
+        /**
+         * @brief Interrupt trampoline for the quadrature encoder GPIOs.
+         * @param arg - pointer to the Wheel instance.
+         */
+        static void IRAM_ATTR isr_encoder_change(void* arg);
 
         /**
          * @brief Event handler monitoring the Axus GPIOs 

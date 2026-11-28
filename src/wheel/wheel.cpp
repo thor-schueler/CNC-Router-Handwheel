@@ -23,10 +23,21 @@ POSSIBILITY OF SUCH DAMAGE.
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
-#include <FunctionalInterrupt.h>
 #include "wheel.h"
 #include "../logging/SerialLogger.h"
 #include "../status/stack_watch.h"
+
+/**
+ * @brief Stack sizes in bytes of the wheel tasks. One definition feeds both xTaskCreatePinnedToCore and 
+ * StackWatch::add, so the reported percentages can never drift from the real sizes. Raise a value when the 
+ * widget shows that task under "Stack warnings" (it reports tasks at 90% or more).
+ */
+#define PCF8575_SETTLE_MS 30    // time the PCF8575 inputs get to settle before they are read
+
+#define STACK_GPIO_WATCHER 2048
+#define STACK_DISPLAY_RUNNER 1560
+#define STACK_WHEEL_RUNNER 2560
+#define STACK_EMS_RUNNER 1560
 
 bool Wheel::_key_changed = false;
 static Wheel *_instance = nullptr;
@@ -187,13 +198,18 @@ Wheel::Wheel()
     pinMode(TOUCH_CS, OUTPUT);
     digitalWrite(TOUCH_CS, HIGH);
 
+    Logger.Info(F("....Generating Mutexes and queues"));
+    _display_mutex = xSemaphoreCreateMutex();   // created given; a mutex (not a binary semaphore) so the holder gets priority inheritance
+    _steps = xQueueCreate(100, sizeof(Step));
+        // These must exist before the first interrupt can fire, hence they are created before attachInterruptArg below.
+
     Logger.Info(F("....Attach event receivers for GPIO"));
-    attachInterrupt(digitalPinToInterrupt(AXIS_X), std::bind(&Wheel::handle_axis_change, this), FALLING);
-    attachInterrupt(digitalPinToInterrupt(AXIS_Y), std::bind(&Wheel::handle_axis_change, this), FALLING);
-    attachInterrupt(digitalPinToInterrupt(AXIS_Z), std::bind(&Wheel::handle_axis_change, this), FALLING);
-    attachInterrupt(digitalPinToInterrupt(EMS), std::bind(&Wheel::handle_ems_change, this), CHANGE);
-    attachInterrupt(digitalPinToInterrupt(WHEEL_A), std::bind(&Wheel::handle_encoder_change, this), CHANGE); 
-    attachInterrupt(digitalPinToInterrupt(WHEEL_B), std::bind(&Wheel::handle_encoder_change, this), CHANGE);
+    attachInterruptArg(digitalPinToInterrupt(AXIS_X), isr_axis_change, this, FALLING);
+    attachInterruptArg(digitalPinToInterrupt(AXIS_Y), isr_axis_change, this, FALLING);
+    attachInterruptArg(digitalPinToInterrupt(AXIS_Z), isr_axis_change, this, FALLING);
+    attachInterruptArg(digitalPinToInterrupt(EMS), isr_ems_change, this, CHANGE);
+    attachInterruptArg(digitalPinToInterrupt(WHEEL_A), isr_encoder_change, this, CHANGE); 
+    attachInterruptArg(digitalPinToInterrupt(WHEEL_B), isr_encoder_change, this, CHANGE);
 
     Logger.Info(F("....Initialize GPIO Multiplexer"));
     _pcf8575 = new PCF8575(PCF8575_ADDRESS, PCF8575_INT_PIN, Wheel::on_PCF8575_input_changed);
@@ -211,19 +227,15 @@ Wheel::Wheel()
     else if(!digitalRead(AXIS_Z)) _selected_axis = Axis::Z;  
     _has_emergency = digitalRead(EMS);
 
-    Logger.Info(F("....Generating Mutexes"));
-    _display_mutex = xSemaphoreCreateBinary();  xSemaphoreGive(_display_mutex);
-    _steps = xQueueCreate(100, sizeof(Step));
-
     Logger.Info("....Create various tasks");
-    xTaskCreatePinnedToCore(extended_GPIO_watcher, "extendedGPIOWatcher", 2048, this, 1, &_extendedGPIOWatcher, 0);
-    xTaskCreatePinnedToCore(display_runner, "displayRunner", 1560, this, 1, &_displayRunner, 0);
-    xTaskCreatePinnedToCore(wheel_runner, "wheelRunner", 2560, this, 3, &_wheelRunner, 0);
-    xTaskCreatePinnedToCore(ems_change_runner, "emsRunner", 1560, this, 1, &_emsChangeRunner, 0);
-    StackWatch::add("extendedGPIOWatcher", _extendedGPIOWatcher, 2048);
-    StackWatch::add("displayRunner", _displayRunner, 1560);
-    StackWatch::add("wheelRunner", _wheelRunner, 2560);
-    StackWatch::add("emsRunner", _emsChangeRunner, 1560);
+    xTaskCreatePinnedToCore(extended_GPIO_watcher, "extendedGPIOWatcher", STACK_GPIO_WATCHER, this, 1, &_extendedGPIOWatcher, 0);
+    xTaskCreatePinnedToCore(display_runner, "displayRunner", STACK_DISPLAY_RUNNER, this, 1, &_displayRunner, 0);
+    xTaskCreatePinnedToCore(wheel_runner, "wheelRunner", STACK_WHEEL_RUNNER, this, 3, &_wheelRunner, 0);
+    xTaskCreatePinnedToCore(ems_change_runner, "emsRunner", STACK_EMS_RUNNER, this, 1, &_emsChangeRunner, 0);
+    StackWatch::add("extendedGPIOWatcher", _extendedGPIOWatcher, STACK_GPIO_WATCHER);
+    StackWatch::add("displayRunner", _displayRunner, STACK_DISPLAY_RUNNER);
+    StackWatch::add("wheelRunner", _wheelRunner, STACK_WHEEL_RUNNER);
+    StackWatch::add("emsRunner", _emsChangeRunner, STACK_EMS_RUNNER);
 
     Logger.Info("Startup done");
 }
@@ -233,21 +245,12 @@ Wheel::Wheel()
  */
 void Wheel::on_PCF8575_input_changed()
 {
-
-    // debounce check to prevent double button presses. The PCF8575 can be a bit noisy and this has been 
-    // found to be a reliable way to prevent it.
+    // No debouncing here. The interrupt only wakes the watcher task, which waits for the inputs to settle and 
+    // then reads them once (see extended_GPIO_watcher). Dropping edges in the ISR, as an earlier version tried to,
+    // could swallow the last edge of a burst and leave a stale feed or button state.
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-    volatile uint32_t lastDebounceTime = 0; // Last debounce time volatile 
-    uint32_t currentTime = millis(); 
-
-    if ((currentTime - lastDebounceTime) > 250) 
-    {     
-        vTaskNotifyGiveFromISR(_instance->_extendedGPIOWatcher, &xHigherPriorityTaskWoken); 
-        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-                
-        // Update the last debounce time 
-        lastDebounceTime = currentTime; 
-    }
+    vTaskNotifyGiveFromISR(_instance->_extendedGPIOWatcher, &xHigherPriorityTaskWoken); 
+    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
 }
 
 /**
@@ -264,6 +267,8 @@ void Wheel::extended_GPIO_watcher(void* args)
     { 
         // Wait for the notification to come from the event handler
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        vTaskDelay(pdMS_TO_TICKS(PCF8575_SETTLE_MS));   // let a noisy edge burst settle ...
+        ulTaskNotifyTake(pdTRUE, 0);                    // ... and swallow the notifications it produced
         PCF8575::DigitalInput di = _this->_pcf8575->digitalReadAll();
         if(!di.p12) _this->_selected_feed = Feed::FULL;
         else if(!di.p13) _this->_selected_feed = Feed::MILLI;
@@ -356,7 +361,8 @@ void Wheel::ems_change_runner(void* args)
     { 
         // Wait for the notification to come from the event handler
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        vTaskDelay(100);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        ulTaskNotifyTake(pdTRUE, 0);    // swallow the notifications the bounce produced
         if(digitalRead(EMS) == _this->_has_emergency) continue;
                 // I have found the debouncing of the emergency switch
                 // to be not fully reliable, so this will ensure we do 
@@ -474,43 +480,23 @@ void Wheel::write_connection_status(bool has_usb, bool has_wifi, bool has_bt)
  */
 void Wheel::write_status_message(const String &format, ...)
 {
-    va_list args, copy;
-    if(this->_display != nullptr)
-    { 
-        if (xSemaphoreTake(this->_display_mutex, portMAX_DELAY) == pdTRUE) 
-        {
-            va_list args, copy; 
-            va_start(args, format); 
-            va_copy(copy, args);
-            // Determine the size of the formatted string 
-      
-            int len = vsnprintf(nullptr, 0, format.c_str(), args);
-            if(len < 0) {
-                // error condition, most likely in the format string. 
-                va_end(args);
-                va_end(copy);
-                return;
-            };
+    if(_display == nullptr) return;
 
-            // allocate memory for the operation
-            char *buf = (char*) heap_caps_malloc(len+1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            if(buf == NULL) {
-                // memory allocation error.
-                va_end(args); 
-                va_end(copy);
-                return;
-            }            
+    // Format first, into a stack buffer, while no lock is held: nothing below can then leave 
+    // the display mutex taken, and a slow or failing format never blocks the display tasks. 
+    char buf[96];
+    va_list args;
+    va_start(args, format);
+    int len = vsnprintf(buf, sizeof buf, format.c_str(), args);     // truncates, always terminates
+    va_end(args);
+    if(len < 0) return;     // error in the format string
 
-            vsnprintf(buf, len+1, format.c_str(), args); 
-            va_end(args); 
-            va_end(copy);
-
-            _display->write_status("%s", buf);
-            free(buf);
-            xSemaphoreGive(this->_display_mutex);
-        }
-    } 
-};
+    if (xSemaphoreTake(_display_mutex, portMAX_DELAY) == pdTRUE) 
+    {
+        _display->write_status("%s", buf);
+        xSemaphoreGive(_display_mutex);
+    }
+}
 
 /**
  * @brief Formats a string, essentially a wrapper for vnsprintf
@@ -575,31 +561,38 @@ void Wheel::wheel_runner(void* args)
  */
 void IRAM_ATTR Wheel::handle_ems_change()
 {
-    volatile unsigned long lastDebounceTime = 0; // Last debounce time volatile 
-    int static lastState = LOW; // Last stable state of the GPIO
-    unsigned long currentTime = millis(); 
-    int currentState = digitalRead(EMS); 
+    // No debouncing here: ems_change_runner waits 100 ms after the first edge and then reads the pin once, 
+    // which is the debounce. The ISR just wakes it.
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+    vTaskNotifyGiveFromISR(_emsChangeRunner, &xHigherPriorityTaskWoken); 
+    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+}
 
-    // Check if enough time has passed since the last interrupt 
-    if ((currentTime - lastDebounceTime) > 100) 
-    { 
-        // Check if the state has changed 
-        if (currentState != lastState) 
-        { 
-            lastState = currentState; 
+/**
+ * @brief Interrupt trampoline for the axis selector GPIOs. 
+ * @param arg - pointer to the Wheel instance.
+ */
+void IRAM_ATTR Wheel::isr_axis_change(void* arg)
+{
+    static_cast<Wheel*>(arg)->handle_axis_change();
+}
 
-            // we are not setting the _has_emergency property here
-            // as the debouncing is not entirely reliable.
-            // we therefore read the state again in the change runner.
-            
-            // Signal our job to run the axis....
-            BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-            vTaskNotifyGiveFromISR(_instance->_emsChangeRunner, &xHigherPriorityTaskWoken); 
-            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-        } 
-        // Update the last debounce time 
-        lastDebounceTime = currentTime; 
-    }
+/**
+ * @brief Interrupt trampoline for the emergency shutdown GPIO.
+ * @param arg - pointer to the Wheel instance.
+ */
+void IRAM_ATTR Wheel::isr_ems_change(void* arg)
+{
+    static_cast<Wheel*>(arg)->handle_ems_change();
+}
+
+/**
+ * @brief Interrupt trampoline for the quadrature encoder GPIOs.
+ * @param arg - pointer to the Wheel instance.
+ */
+void IRAM_ATTR Wheel::isr_encoder_change(void* arg)
+{
+    static_cast<Wheel*>(arg)->handle_encoder_change();
 }
 
 /**
@@ -608,7 +601,7 @@ void IRAM_ATTR Wheel::handle_ems_change()
 void IRAM_ATTR Wheel::handle_axis_change()
 {    
     if(!digitalRead(AXIS_X)) _selected_axis = Axis::X;
-    if(!digitalRead(AXIS_Y)) _selected_axis = Axis::Y;
+    else if(!digitalRead(AXIS_Y)) _selected_axis = Axis::Y;
     else if(!digitalRead(AXIS_Z)) _selected_axis = Axis::Z;
 }
 

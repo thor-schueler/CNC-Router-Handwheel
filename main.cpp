@@ -34,8 +34,8 @@
 #include "src/status/stack_watch.h"
 #include "src/status/status_format.h"
 
-#define TELEMETRY_FREQUENCY_MILLISECS 120000
 #define AP_ENABLE_PIN 5
+#define WIFI_TASK_STACK 2560
 
 /**
 + * @brief Note on the UART clock. On the original ESP32 (and the ESP32-S2) the Arduino core runs the UART from the 
@@ -56,40 +56,44 @@ static bool has_wifi = true;
 static bool config_mode = false;
 
 /**
- * @brief Task runner for a one time task connecting to Wifi.
+ * @brief Task runner keeping the Wifi connection up. Every 5 seconds it checks the connection and, if it is 
+ * down, tries to (re)connect, up to 6 attempts per round. It runs for the lifetime of the firmware and never returns.
  * @param args - Task arguments 
  */
 void connect_WiFi(void* args)
 {
-  int wifi_try_counter = 0;
-  bool connected = false;
+  bool connected = false;       // true once a connection was established; used to word the first message
 
   while(true)
   {  
     if(WiFi.status() != WL_CONNECTED)
     {
-      if(wheel != NULL && !connected) wheel->write_status_message(F("Attempting to connect to Wifi %s"), config.ssid);
-      if(wheel !=NULL && WiFi.status() == WL_CONNECTION_LOST) wheel->write_status_message(F("Connection to Wifi %s lost, attempting to reconnect"), config.ssid);
-      if(wheel !=NULL && WiFi.status() == WL_CONNECTION_LOST) wheel->write_status_message(F("Connection to Wifi %s failed, retrying..."), config.ssid);      
-      while (true)
+      if(wheel != NULL)
       {
-        connected = config.Connect_Wifi();
-        if(connected) break;
-        if(wifi_try_counter++ > 5) break;
+        wl_status_t status = WiFi.status();
+        if(status == WL_CONNECTION_LOST) wheel->write_status_message(F("Connection to Wifi %s lost, attempting to reconnect"), config.ssid.c_str());
+        else if(status == WL_CONNECT_FAILED) wheel->write_status_message(F("Connection to Wifi %s failed, retrying..."), config.ssid.c_str());
+        else if(!connected) wheel->write_status_message(F("Attempting to connect to Wifi %s"), config.ssid.c_str());
       }
+
+      // a fresh set of attempts per round. (The counter used to live outside the loop and was never reset, 
+      // so after the first 6 failures in the lifetime of the device every round got a single attempt.)
+      int attempts = 0;
+      connected = false;
+      while (!connected && attempts++ < 6) connected = config.Connect_Wifi();
+
       if(connected) 
       {
-        if(wheel != NULL) wheel->write_status_message(F("Wifi connected to %s: %s"), config.ssid, WiFi.localIP().toString());
+        if(wheel != NULL) wheel->write_status_message(F("Wifi connected to %s: %s"), config.ssid.c_str(), WiFi.localIP().toString().c_str());
         config.InitializeTime();
       }
       else
       {
-        if(wheel != NULL) wheel->write_status_message(F("Wifi failed to connect to %s"), config.ssid);
+        if(wheel != NULL) wheel->write_status_message(F("Wifi failed to connect to %s"), config.ssid.c_str());
       }
       Logger.Info_f(F("Free heap: %d"), ESP.getFreeHeap()); 
-      vTaskDelay(pdMS_TO_TICKS(5000));
     }
-    else vTaskDelay(pdMS_TO_TICKS(5000));
+    vTaskDelay(pdMS_TO_TICKS(5000));
   }
 
   vTaskDelete(wifi_task);
@@ -145,7 +149,7 @@ static void report_status(bool force)
 }
 
 #ifdef SET_LOOP_TASK_STACK_SIZE
-SET_LOOP_TASK_STACK_SIZE(3052);
+SET_LOOP_TASK_STACK_SIZE(4096);
   //
   // This will only work with ESP-Arduino 2.0.7 or higher. 
   //
@@ -215,8 +219,8 @@ void setup()
   wheel = new Wheel();
   if(config.enable_wifi)
   {
-    xTaskCreatePinnedToCore(connect_WiFi, "wificonnector", 2560, NULL, 1, &wifi_task, 1);
-    StackWatch::add("wificonnector", wifi_task, 2560);
+    xTaskCreatePinnedToCore(connect_WiFi, "wificonnector", WIFI_TASK_STACK, NULL, 1, &wifi_task, 1);
+    StackWatch::add("wificonnector", wifi_task, WIFI_TASK_STACK);
     vTaskDelay(pdMS_TO_TICKS(3000));
       // this delay is critical to give the BT stack enough time to initialize before we start initializing WiFi.
       // these two cannot initialize in parallel, at least not without significant refactoring of the code and 

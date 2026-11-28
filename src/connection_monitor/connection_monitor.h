@@ -56,6 +56,8 @@ class ConnectionMonitor
         bool has_usb = false;
         bool has_wifi = false;
         bool has_bt = false;
+        bool seen_usb = false;          // true once any byte has arrived on the USB serial port
+        uint32_t last_usb_rx = 0;       // millis() of the last USB byte
         
         TaskHandle_t monitor = NULL;
         

@@ -64,7 +64,7 @@ bool Config::Connect_Wifi()
       {
         this->wifi_connected = true;
         Logger.Info("");
-        Logger.Info_f(F("WiFi connected to %s"), ssid);
+        Logger.Info_f(F("WiFi connected to %s"), ssid.c_str());
         Logger.Info_f(F("IP address: %s"), WiFi.localIP().toString().c_str());
         digitalWrite(LED_BUILTIN, LOW); 
         return true;
@@ -72,7 +72,7 @@ bool Config::Connect_Wifi()
     }
     if (!WiFi.isConnected())
     {
-      Logger.Error_f(F("Could not connect to WIFI %s..."), ssid);
+      Logger.Error_f(F("Could not connect to WIFI %s..."), ssid.c_str());
       return false;
     }
   }
