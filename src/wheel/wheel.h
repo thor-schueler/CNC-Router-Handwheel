@@ -138,9 +138,7 @@ class Wheel
          * @param format - the format string
          * @param ... - variable argument list  
          */
-        void write_status_message(const String &format, ...);
-
-                TaskHandle_t _wheelRunner;
+        void write_status_message(const String &format, ...);    
 
     protected:
 
@@ -212,7 +210,7 @@ class Wheel
 
         TaskHandle_t _extendedGPIOWatcher;
         TaskHandle_t _displayRunner;
-
+        TaskHandle_t _wheelRunner;
         TaskHandle_t _emsChangeRunner;
 
         SemaphoreHandle_t _display_mutex;

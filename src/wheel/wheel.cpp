@@ -26,9 +26,21 @@ POSSIBILITY OF SUCH DAMAGE.
 #include <FunctionalInterrupt.h>
 #include "wheel.h"
 #include "../logging/SerialLogger.h"
+#include "../status/stack_watch.h"
 
 bool Wheel::_key_changed = false;
 static Wheel *_instance = nullptr;
+QueueHandle_t _steps;
+
+/**
+ * @brief One detent of the wheel, handed from the encoder interrupt to the wheel runner task. 
+ */
+struct Step
+{
+    char axis;      // the axis the detent belongs to: 'X', 'Y' or 'Z' (the value of the selected Axis)
+    int8_t dir;     // +1 for clockwise, -1 for counter clockwise
+};
+
 
 /**
  * @brief Map containing the available commands for the CNC router 
@@ -201,12 +213,17 @@ Wheel::Wheel()
 
     Logger.Info(F("....Generating Mutexes"));
     _display_mutex = xSemaphoreCreateBinary();  xSemaphoreGive(_display_mutex);
+    _steps = xQueueCreate(100, sizeof(Step));
 
     Logger.Info("....Create various tasks");
     xTaskCreatePinnedToCore(extended_GPIO_watcher, "extendedGPIOWatcher", 2048, this, 1, &_extendedGPIOWatcher, 0);
     xTaskCreatePinnedToCore(display_runner, "displayRunner", 1560, this, 1, &_displayRunner, 0);
-    xTaskCreatePinnedToCore(wheel_runner, "wheelRunner", 2560, this, 1, &_wheelRunner, 0);
+    xTaskCreatePinnedToCore(wheel_runner, "wheelRunner", 2560, this, 3, &_wheelRunner, 0);
     xTaskCreatePinnedToCore(ems_change_runner, "emsRunner", 1560, this, 1, &_emsChangeRunner, 0);
+    StackWatch::add("extendedGPIOWatcher", _extendedGPIOWatcher, 2048);
+    StackWatch::add("displayRunner", _displayRunner, 1560);
+    StackWatch::add("wheelRunner", _wheelRunner, 2560);
+    StackWatch::add("emsRunner", _emsChangeRunner, 1560);
 
     Logger.Info("Startup done");
 }
@@ -290,13 +307,10 @@ void Wheel::extended_GPIO_watcher(void* args)
 
                         if(!_this->_has_emergency)
                         {
-                            // write command to serial
-                            Serial.println(c);
-                            Serial.flush();
-                            if (_this->_bt != nullptr && _this->_bt->hasClient())
-                            {
-                                _this->_bt->println(c);
-                            }
+                            // write command to the controller
+                            HostLink::instance().write_line(c.c_str(), HostLink::Kind::Command);
+                                    // (multi-line commands containing 0x0A are fine,
+                                    //they go out as one locked write sequence; no flush)
                             
                             _this->_command_state ^= (1 << i);
 
@@ -351,15 +365,7 @@ void Wheel::ems_change_runner(void* args)
         _this->_has_emergency = !_this->_has_emergency;
         if(_this->_has_emergency)
         {
-            Serial.write("!");
-            Serial.write(0x18); // [Ctrl+X]
-            Serial.write("\n");
-            if (_this->_bt != nullptr && _this->_bt->hasClient())
-            {
-                _this->_bt->write('!');
-                _this->_bt->write(0x18); // [Ctrl+X]
-                _this->_bt->write('\n');
-            }
+            HostLink::instance().write_realtime("!\x18\n", 3);
             if (xSemaphoreTake(_this->_display_mutex, portMAX_DELAY) == pdTRUE) 
             {
                 _this->_display->w_area_print("Emergency Shutdown has been engaged.", 0xf800 ,true); 
@@ -531,44 +537,35 @@ String Wheel::format_string(const char* format, ...)
 }
 
 /**
- * @brief Task function managing wheel movements. This task runs an endless blocking loop,
- * waiting for notification from handle_encoder_change upon which it will process
- * and execute the appropriate action.
- * @param args - pointer to task arguments 
+ * @brief Task function sending one jog per detent. Waits on the step queue, updates the displayed 
+ * position and writes a $J= line through HostLink, so it can never interleave with a log line.
+ * @param args - Pointer to the Wheel instance.
  */
 void Wheel::wheel_runner(void* args)
 {
     Wheel *_this = reinterpret_cast<Wheel *>(args);
+    Step st;
     for (;;) 
     { 
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (xQueueReceive(_steps, &st, portMAX_DELAY) != pdTRUE) continue;
 
         // this section is executed for every wheel position change.
         // To tranlsate into the CNC command, we need to use feed and axis
         switch(_this->_selected_axis)
         {
-            case Axis::X:
-                _this->_x += _this->_selected_feed * _this->_direction;
-                break;
-            case Axis::Y:
-                _this->_y += _this->_selected_feed * _this->_direction;
-                break;
-            case Axis::Z:
-                _this->_z += _this->_selected_feed * _this->_direction;
-                break;             
+            case Axis::X: _this->_x += _this->_selected_feed * st.dir; break;
+            case Axis::Y: _this->_y += _this->_selected_feed * st.dir; break;
+            case Axis::Z: _this->_z += _this->_selected_feed * st.dir; break;             
         }
         
         if(!_this->_has_emergency)
         {
-            String s = _this->format_string("$J=G21G91%c%c%fF2000", 
-                (char)_this->_selected_axis,
-                _this->_direction == -1 ? '-': '+' ,
-                _this->_selected_feed);
-            Serial.println(s);
-            if(_this->_bt != nullptr && _this->_bt->hasClient())
-            {
-                _this->_bt->println(s);
-            }
+            HostLink::instance().write_linef(
+                HostLink::Kind::Command, 
+                "$J=G21G91%c%c%.3fF2000",
+                st.axis, 
+                st.dir < 0 ? '-' : '+', 
+                (double)_this->_selected_feed);
         }
     }
 }
@@ -613,7 +610,6 @@ void IRAM_ATTR Wheel::handle_axis_change()
     if(!digitalRead(AXIS_X)) _selected_axis = Axis::X;
     if(!digitalRead(AXIS_Y)) _selected_axis = Axis::Y;
     else if(!digitalRead(AXIS_Z)) _selected_axis = Axis::Z;
-    _direction = 0;
 }
 
 /**
@@ -640,9 +636,10 @@ void IRAM_ATTR Wheel::handle_encoder_change()
             _wheel_encoded = encoded;   // Update the last encoded value
 
             // Signal our job to run the axis....
-            BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-            vTaskNotifyGiveFromISR(_instance->_wheelRunner, &xHigherPriorityTaskWoken); 
-            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+            BaseType_t token = pdFALSE;
+            Step st = { (char)_selected_axis, (int8_t)_direction };
+            xQueueSendFromISR(_steps, &st, &token); // full queue = drop, fine
+            portYIELD_FROM_ISR(token);
         }
         else
         {

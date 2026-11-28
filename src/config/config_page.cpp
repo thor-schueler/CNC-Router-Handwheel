@@ -69,8 +69,6 @@ bool Config::Connect_Wifi()
         digitalWrite(LED_BUILTIN, LOW); 
         return true;
       }
-      //Serial.print(".");
-      //Serial.flush();
     }
     if (!WiFi.isConnected())
     {
@@ -102,11 +100,8 @@ void Config::InitializeTime()
   while (now < UNIX_TIME_NOV_13_2017)
   {
     delay(500);
-    //Serial.print(".");
-    //Serial.flush();
     now = time(nullptr);
   }
-  //Serial.println("");
   Logger.Info("Time initialized!");
 }
 

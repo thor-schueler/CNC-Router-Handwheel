@@ -7,6 +7,7 @@
 #include <HardwareSerial.h>
 #include "connection_monitor.h"
 #include "../logging/SerialLogger.h"
+#include "../status/stack_watch.h"
 
 ConnectionMonitor* ConnectionMonitor::instance = nullptr;
 
@@ -31,6 +32,7 @@ ConnectionMonitor::ConnectionMonitor()
     Logger.Info(F("Initializing Connection Monitor"));
     Logger.Info(F("....Starting Connection Monitor Task"));
     xTaskCreatePinnedToCore(runner, "connection_monitor", 1024, this, 1, &monitor, 1);
+    StackWatch::add("connection_monitor", monitor, 1024);
     Logger.Info(F("Done."));
 }
 
