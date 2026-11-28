@@ -97,6 +97,14 @@ class Wheel
          * @brief Map containing the available commands for the CNC router 
          */
         static std::unordered_map<uint8_t, Command_t> Commands;
+
+        /**
+         * @brief When true, the wheel sends a Grbl jog cancel (0x85) before the first jog after a change of 
+         * direction or axis, so jogs still queued in the controller for the old direction do not run on. 
+         * Set from the configuration (Config::cancel_jog_on_change). Leave it off when the bridge sits in the 
+         * path: it merges opposite jogs and bounds what is in flight by itself.
+         */
+        static volatile bool cancel_jog_on_change;
         
 
         /**

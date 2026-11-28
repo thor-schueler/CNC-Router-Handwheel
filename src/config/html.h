@@ -140,6 +140,8 @@ const char index_html[] PROGMEM = R"rawliteral(
         <hr/>        
         <h3>Connection Settings</h3>
         <label for="BAUDRATE">Serial Connection Baudrate:</label><br><input type="number" maxlength="16" size="16" id="BAUDRATE" name="BAUDRATE" value="%BAUDRATE%"><br>
+        <input type="checkbox" id="CANCEL_JOG" name="CANCEL_JOG" %CANCEL_JOG%><label for="CANCEL_JOG"> Cancel the jog (0x85) when the wheel changes direction or axis</label><br>
+        <small>Useful when the wheel is connected straight to the controller (for example Candle). Leave it off when the bridge is in between: it already merges opposite jogs.</small><br>
         <hr/>
         <input type="submit" value="Save Configuration">
       </form> 

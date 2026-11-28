@@ -39,6 +39,18 @@ POSSIBILITY OF SUCH DAMAGE.
 #define STACK_WHEEL_RUNNER 2560
 #define STACK_EMS_RUNNER 1560
 
+/**
+ * @brief Timing of the jog cancel sent on a direction or axis change (see wheel_runner). 
+ * PRE: wait so that the jog lines already written are parsed by Grbl before the cancel reaches it. 
+ * POST: wait for Grbl to finish decelerating and flush, so the new jog is not written into a full receive buffer.
+ * WINDOW: a change after longer than this since the last jog needs no cancel, the old motion is long over.
+ */
+#define JOG_CANCEL_PRE_MS 40
+#define JOG_CANCEL_POST_MS 60
+#define JOG_CANCEL_WINDOW_MS 1000
+
+volatile bool Wheel::cancel_jog_on_change = false;
+
 bool Wheel::_key_changed = false;
 static Wheel *_instance = nullptr;
 QueueHandle_t _steps;
@@ -531,9 +543,25 @@ void Wheel::wheel_runner(void* args)
 {
     Wheel *_this = reinterpret_cast<Wheel *>(args);
     Step st;
+    char last_axis = 0;         // axis and direction of the previous jog; 0 = none yet
+    int8_t last_dir = 0;
+    uint32_t last_jog_ms = 0;
     for (;;) 
     { 
         if (xQueueReceive(_steps, &st, portMAX_DELAY) != pdTRUE) continue;
+
+        // A direction or axis change while earlier jogs may still be queued in Grbl: cancel them first. 
+        // Grbl runs everything it has been given before it follows the new direction, which at a 1 mm step 
+        // can be tens of millimetres. Steps are processed in order, so every step of the old direction
+        // has been written when this one is reached.
+        if (cancel_jog_on_change && !_this->_has_emergency && last_dir != 0
+            && (st.axis != last_axis || st.dir != last_dir)
+            && (millis() - last_jog_ms) < JOG_CANCEL_WINDOW_MS)
+        {
+            vTaskDelay(pdMS_TO_TICKS(JOG_CANCEL_PRE_MS));
+            HostLink::instance().write_realtime("\x85", 1);
+            vTaskDelay(pdMS_TO_TICKS(JOG_CANCEL_POST_MS));
+        }
 
         // this section is executed for every wheel position change.
         // To tranlsate into the CNC command, we need to use feed and axis
@@ -552,6 +580,9 @@ void Wheel::wheel_runner(void* args)
                 st.axis, 
                 st.dir < 0 ? '-' : '+', 
                 (double)_this->_selected_feed);
+            last_axis = st.axis;
+            last_dir = st.dir;
+            last_jog_ms = millis();
         }
     }
 }

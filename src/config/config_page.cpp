@@ -14,6 +14,7 @@ const char *PARAM_INPUT_bt_device_name = "BT_DEVICE_NAME";
 const char *PARAM_INPUT_hostname = "HOSTNAME";
 const char *PARAM_INPUT_enable_wifi = "ENABLE_WIFI";
 const char *PARAM_INPUT_enable_bt = "ENABLE_BT";
+const char *PARAM_INPUT_cancel_jog = "CANCEL_JOG";
 
 /**
  * @brief Static web server object.
@@ -122,6 +123,7 @@ void Config::Print()
   Logger.Info_f(F("Enable Bluetooth: %s"), this->enable_bt ? F("Yes") : F("No"));
   Logger.Info_f(F("Bluetooth Device Name: %s"), this->bt_device_name.c_str());
   Logger.Info_f(F("Serial Baud Rate: %u"), baud_rate);
+  Logger.Info_f(F("Cancel jog on direction change: %s"), this->cancel_jog_on_change ? F("Yes") : F("No"));
   Logger.Info(F("Configured Commands:"));
   for(int idx=0; idx<12; idx++)
     if(Commands[idx]._name_on != "")
@@ -177,6 +179,8 @@ void Config::StartAP()
     }
     this->enable_wifi = request->hasParam(PARAM_INPUT_enable_wifi, true);
     this->enable_bt = request->hasParam(PARAM_INPUT_enable_bt, true);
+    this->cancel_jog_on_change = request->hasParam(PARAM_INPUT_cancel_jog, true);
+    Wheel::cancel_jog_on_change = this->cancel_jog_on_change;     // takes effect at once, no restart needed
     for (int i = 0; i < params_amount; i++)
     {
       const AsyncWebParameter *p = request->getParam(i);
@@ -276,6 +280,7 @@ String Config::processor(const String &var)
   if (var == "HOSTNAME") return this->hostname;  
   if (var == "ENABLE_WIFI") return this->enable_wifi ? F("checked") : F("");
   if (var == "ENABLE_BT") return this->enable_bt ? F("checked") : F("");
+  if (var == "CANCEL_JOG") return this->cancel_jog_on_change ? F("checked") : F("");
   if (std::regex_match(var.c_str(), match, pattern))
   { 
     if (match[1].matched)
@@ -355,6 +360,8 @@ void Config::read_values_from_eeprom(bool print)
     this->ssid = String(d["ssid"].as<String>());
     this->password = String(d["pwd"].as<String>());
     this->baud_rate = d["speed"];
+    this->cancel_jog_on_change = d["cancel_jog"] | false;     // absent in configurations saved by older firmware
+    Wheel::cancel_jog_on_change = this->cancel_jog_on_change;
     int idx=0;
     for (JsonObject command : d["commands"].as<JsonArray>()) 
     {
@@ -422,6 +429,7 @@ void Config::write_values_to_eeprom()
   config["ssid"] = this->ssid;
   config["pwd"] = this->password;
   config["speed"] = this->baud_rate;
+  config["cancel_jog"] = this->cancel_jog_on_change;
   JsonArray commands = config["commands"].to<JsonArray>();
   for(int i=0; i<12; i++)
   {

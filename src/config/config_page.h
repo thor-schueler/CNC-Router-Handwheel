@@ -120,6 +120,12 @@ class Config
     String ssid = "";
 
 
+    /**
+     * @brief Whether the wheel sends a jog cancel (0x85) when the direction or axis changes. Off by default. 
+     * Mirrored into Wheel::cancel_jog_on_change.
+     */
+    bool cancel_jog_on_change = false;
+
     uint32_t baud_rate = 115200;
     std::unordered_map<uint8_t, Command_t> Commands;
 

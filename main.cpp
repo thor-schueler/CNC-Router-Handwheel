@@ -36,6 +36,8 @@
 
 #define AP_ENABLE_PIN 5
 #define WIFI_TASK_STACK 2560
+#define LOW_HEAP_BYTES (12 * 1024)  // free internal heap below this makes the status "warn". Not a percentage: Bluetooth and
+                                    // Wi-Fi permanently take most of the heap, so 18 KB free is normal with both on.
 
 /**
 + * @brief Note on the UART clock. On the original ESP32 (and the ESP32-S2) the Arduino core runs the UART from the 
@@ -124,7 +126,7 @@ static void report_status(bool force)
     s.have_heap = true; s.heap = freeh;
     const char* low_task = nullptr;
     s.stk = StackWatch::scan(10, &low_task);
-    s.st = (freeh * 10u < total || s.stk > 0) ? "warn" : "ok";   // "err" if you have a real fault source
+    s.st = (freeh < LOW_HEAP_BYTES || s.stk > 0) ? "warn" : "ok";   // "err" if you have a real fault source
 
     uint32_t now = millis();
     bool changed = strcmp(last_st, s.st) != 0 || last_chg != s.chg;
