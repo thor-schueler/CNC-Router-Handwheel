@@ -7,6 +7,28 @@
 #include "display_wheel.h"
 #include "../logging/SerialLogger.h"
 
+// The colours (LCARS_CELL_BG, LCARS_PANEL_BG, LCARS_VALUE_TEXT, LCARS_ORANGE) are in display_wheel.h.
+// The panel channel values are exact on the 5-6-5 grid that fill_rect() uses and on the 6-bit grid of the images, 
+// so fills, scrolled-in rows and images all match.
+#define LCARS_PANEL_R 32
+#define LCARS_PANEL_G 48
+#define LCARS_PANEL_B 56
+
+/**
+ * @brief Fills a buffer of RGB pixels (3 bytes each) with the panel colour. Used for the rows and columns that scroll in.
+ * @param p - the buffer to fill
+ * @param pixels - the number of pixels to fill
+ */
+static void fill_panel_pixels(uint8_t* p, size_t pixels)
+{
+    for(size_t i = 0; i < pixels; i++)
+    {
+        p[i*3]     = LCARS_PANEL_R;
+        p[i*3 + 1] = LCARS_PANEL_G;
+        p[i*3 + 2] = LCARS_PANEL_B;
+    }
+}
+
 
 /**
  * @brief Generates a new instance of the DISPLAY_SPI class. 
@@ -69,11 +91,11 @@ void DISPLAY_Wheel::w_area_print(String s, uint16_t c, bool newline)
 {
     if(!w_area_initialized)
     {
-      fill_rect(w_area_x1, w_area_y1, w_area_x2-w_area_x1, w_area_y2-w_area_y1, 0x0000);
+      fill_rect(w_area_x1, w_area_y1, w_area_x2-w_area_x1, w_area_y2-w_area_y1, LCARS_PANEL_BG);
       w_area_initialized = true;
     }
     set_text_color(c);
-    set_text_back_color(0x0);
+    set_text_back_color(LCARS_PANEL_BG);
     set_text_size(1);
 
     int lines = count_lines(s);
@@ -227,13 +249,9 @@ void DISPLAY_Wheel::window_scroll(int16_t x, int16_t y, int16_t w, int16_t h, in
                                                                           // move the bytes over appropriately
           for(uint8_t k=1; k<=inc; k++)
           {                                                                 
-            rowStarth[((i-1)+(k-1))*3]     = 0x0;               // Red component 
-            rowStarth[((i-1)+(k-1))*3 + 1] = 0x0;               // Green component 
-            rowStarth[((i-1)+(k-1))*3 + 2] = 0x0;               // Blue component 
-            rowStartl[((i-1)+(k-1))*3]     = 0x0;               // Red component 
-            rowStartl[((i-1)+(k-1))*3 + 1] = 0x0;               // Green component 
-            rowStartl[((i-1)+(k-1))*3 + 2] = 0x0;               // Blue component 
-                                                                // Set the first pixel to black (0x0, 0x0, 0x0)
+            fill_panel_pixels(&rowStarth[((i-1)+(k-1))*3], 1);
+            fill_panel_pixels(&rowStartl[((i-1)+(k-1))*3], 1);
+                                                                // Set the first pixel to the panel colour
           }
         }
         set_addr_window(x, y, x+w-1, y+h-1);                              // Set the scroll region data window
@@ -262,7 +280,7 @@ void DISPLAY_Wheel::window_scroll(int16_t x, int16_t y, int16_t w, int16_t h, in
         {
           spi->transferBytes(bufh + i*3*w, nullptr, cnth-3*i*w);
           spi->transferBytes(bufl, nullptr, cntl);
-          memset(bufh + 3*(i-inc)*w, 0x0, inc*w*3);
+          fill_panel_pixels(bufh + 3*(i-inc)*w, (size_t)inc*w);
           spi->transferBytes(bufh, nullptr, 3*i*w);
                 // each dy means we have to move the start over by 3* the with of the area
                 // conversely, the size to transfer reduces by dy*3*width
@@ -273,7 +291,7 @@ void DISPLAY_Wheel::window_scroll(int16_t x, int16_t y, int16_t w, int16_t h, in
           // now bufh has been fully processes and we need to shif processing to bufl
           spi->transferBytes(bufl + (i-bh)*3*w, nullptr, cntl-3*(i-bh)*w);
           spi->transferBytes(bufh, nullptr, cnth);
-          memset(bufl + 3*(i-bh-inc)*w, 0x0, inc*w*3);
+          fill_panel_pixels(bufl + 3*(i-bh-inc)*w, (size_t)inc*w);
           spi->transferBytes(bufl, nullptr, 3*(i-bh)*w);
         }
       }
@@ -382,8 +400,8 @@ void DISPLAY_Wheel::test()
  */
 void DISPLAY_Wheel::write_axis(Axis axis)
 {
-    set_text_back_color(RGB_to_565(177,0,254));
-    set_text_color(0xffff);
+    set_text_back_color(LCARS_CELL_BG);
+    set_text_color(LCARS_VALUE_TEXT);
     set_text_size(4);
     switch(axis)
     {
@@ -455,8 +473,9 @@ void DISPLAY_Wheel::write_battery_status(BatteryStatus_t status)
       if(last_c_rate > 0.1 || last_c_rate < -0.1) print_string(String(status.c_rate) + "%/hr", 5, 285);
     }
 
-    fill_rect(79, 293, 105, 18, RGB_to_565(176, 0, 252));
-    set_text_back_color(RGB_to_565(175, 0, 252));
+    fill_rect(79, 293, 105, 18, LCARS_CELL_BG);
+    set_text_back_color(LCARS_CELL_BG);
+    set_text_color(LCARS_VALUE_TEXT);
     if((status.c_rate < -0.1 || status.c_rate > 0.1) && ((status.time_to_full > 0 && status.time_to_full < INFINITY) || (status.time_to_empty > 0 &&status.time_to_empty < INFINITY)))
     {
       print_string(String("Est to ") + (status.c_rate >= 0.0 ? "full: " : "empty: "), 79, 293);
@@ -491,8 +510,8 @@ void DISPLAY_Wheel::print_time_string(uint32_t time_seconds, uint16_t x, uint16_
  */
 void DISPLAY_Wheel::write_command(String c)
 {
-    fill_rect(136, 101, 300, 9, RGB_to_565(127,106,0));
-    set_text_back_color(RGB_to_565(127,106,0));
+    fill_rect(136, 101, 300, 9, LCARS_ORANGE);
+    set_text_back_color(LCARS_ORANGE);
     set_text_color(0xffffff);
     set_text_size(1);
     print_string(c, 141, 101);  
@@ -562,8 +581,8 @@ void DISPLAY_Wheel::write_emergency(bool has_emergency)
  */
 void DISPLAY_Wheel::write_feed(float feed)
 {
-    set_text_back_color(RGB_to_565(177,0,254));
-    set_text_color(0xffffff);
+    set_text_back_color(LCARS_CELL_BG);
+    set_text_color(LCARS_VALUE_TEXT);
     set_text_size(3);
     print_number_float(feed, 3, 90, 210, '.', 5, ' ');
 }
@@ -579,8 +598,8 @@ void DISPLAY_Wheel::write_status(const String &format, ...)
     va_list copy;
     va_list args; 
 
-    fill_rect(136, 114, 300, 9, RGB_to_565(127,106,0));
-    set_text_back_color(RGB_to_565(127,106,0));
+    fill_rect(136, 114, 300, 9, LCARS_ORANGE);
+    set_text_back_color(LCARS_ORANGE);
     set_text_color(0xffffff);
     set_text_size(1);
 
@@ -619,8 +638,8 @@ void DISPLAY_Wheel::write_status(const String &format, ...)
  */
 void DISPLAY_Wheel::write_x(float x)
 {
-    set_text_back_color(RGB_to_565(177,0,254));
-    set_text_color(0xffffff);
+    set_text_back_color(LCARS_CELL_BG);
+    set_text_color(LCARS_VALUE_TEXT);
     set_text_size(2);
     print_number_float(x, 3, 128, 65, '.', 7, ' ');
 }
@@ -631,8 +650,8 @@ void DISPLAY_Wheel::write_x(float x)
  */
 void DISPLAY_Wheel::write_y(float y)
 {
-    set_text_back_color(RGB_to_565(177,0,254));
-    set_text_color(0xffffff);
+    set_text_back_color(LCARS_CELL_BG);
+    set_text_color(LCARS_VALUE_TEXT);
     set_text_size(2);
     print_number_float(y, 3, 238, 65, '.', 7, ' ');
 }
@@ -643,8 +662,8 @@ void DISPLAY_Wheel::write_y(float y)
  */
 void DISPLAY_Wheel::write_z(float z)
 {
-    set_text_back_color(RGB_to_565(177,0,254));
-    set_text_color(0xffffff);
+    set_text_back_color(LCARS_CELL_BG);
+    set_text_color(LCARS_VALUE_TEXT);
     set_text_size(2);
     print_number_float(z, 3, 348, 65, '.', 7, ' ');
 }

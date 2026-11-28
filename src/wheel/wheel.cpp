@@ -338,7 +338,7 @@ void Wheel::extended_GPIO_watcher(void* args)
                             // update display
                             if (xSemaphoreTake(_this->_display_mutex, portMAX_DELAY) == pdTRUE) 
                             {
-                                _this->_display->w_area_print(c, 0xffff, true); 
+                                _this->_display->w_area_print(c, LCARS_VALUE_TEXT, true); 
                                 _this->_display->write_command(n); 
                                 xSemaphoreGive(_this->_display_mutex);
                             }
@@ -394,7 +394,7 @@ void Wheel::ems_change_runner(void* args)
         {
             if (xSemaphoreTake(_this->_display_mutex, portMAX_DELAY) == pdTRUE) 
             {
-                _this->_display->w_area_print("Emergency shutdown has been released.", 0x07f0 ,true);
+                _this->_display->w_area_print("Emergency shutdown has been released.", LCARS_VALUE_TEXT ,true);
                 xSemaphoreGive(_this->_display_mutex); 
             }       
         }
@@ -419,8 +419,8 @@ void Wheel::display_runner(void* args)
         {
             int16_t cf = _this->_display->RGB_to_565(0x00, 0xff, 0x00);
             int16_t cb = _this->_display->RGB_to_565(0xff, 0x00, 0x00);
-            int16_t cn = _this->_display->RGB_to_565(177,0,254);
-            int16_t cback = _this->_display->RGB_to_565(177,0,254);
+            int16_t cn = LCARS_ARROW_IDLE;          // arrow of an axis that is not selected
+            int16_t cback = LCARS_CELL_BG;          // the dark value cell behind the arrows
             
             if(_this->_selected_axis != old_axis) { _this->_display->write_axis(_this->_selected_axis); old_axis = _this->_selected_axis; }
             if(_this->_selected_feed != old_feed) { _this->_display->write_feed(_this->_selected_feed); old_feed = _this->_selected_feed; }

@@ -10,6 +10,19 @@
 
 #define ARROW_MIDDLE_ADJ(i) (uint8_t)((i <= 5) ? std::ceil(static_cast<float>(i) / 2) : std::floor(static_cast<float>(i - 1) / 3))
 
+/**
+ * @brief Packs 8 bit r, g, b into the RGB565 value the display functions take. Same arithmetic as
+ * DISPLAY_SPI::RGB_to_565, but usable in constants.
+ */
+constexpr uint16_t lcars_rgb565(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | ((b & 0xF8) >> 3); }
+
+// Colours of the LCARS background (assets/lcars.png). Fills and text backgrounds must match the image exactly.
+constexpr uint16_t LCARS_ORANGE     = lcars_rgb565(252, 112, 0);   // bars and status tile
+constexpr uint16_t LCARS_CELL_BG    = lcars_rgb565(24, 32, 40);    // dark value cells (X, Y, Z, axis, feed, battery estimate)
+constexpr uint16_t LCARS_PANEL_BG   = lcars_rgb565(32, 48, 56);    // the big terminal and splash panel
+constexpr uint16_t LCARS_VALUE_TEXT = lcars_rgb565(0, 252, 64);    // borg green: values and terminal text
+constexpr uint16_t LCARS_ARROW_IDLE = lcars_rgb565(72, 88, 96);    // direction arrow of an axis that is not selected
+
 typedef enum { X=88, Y=89, Z=90, NA=255 } Axis;
 struct Feed { 
 	static constexpr float NANO = 0.001f; 
