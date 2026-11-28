@@ -16,6 +16,8 @@
 
 #define UNIX_EPOCH_START_YEAR 1900
 
+void* (*gen_malloc)(size_t) = malloc;
+
 /**
  * @brief Construct a new Serial Logger:: Serial Logger object
  * 
@@ -23,6 +25,11 @@
 SerialLogger::SerialLogger() 
 { 
   Serial.begin(SERIAL_LOGGER_BAUD_RATE); 
+  if(psramFound())
+  {
+    gen_malloc = ps_malloc;
+  };
+  this->logger_mutex = xSemaphoreCreateMutex(); xSemaphoreGive(this->logger_mutex);
 }
 
 
@@ -34,10 +41,14 @@ SerialLogger::SerialLogger()
  */
 void SerialLogger::Info(String message)
 {
-  Serial.print("; ");
-  this->writeTime();
-  Serial.print(F(" [INFO] "));
-  Serial.println(message);
+  if (xSemaphoreTake(this->logger_mutex, portMAX_DELAY))
+  {
+    Serial.print("; ");
+    this->writeTime();
+    Serial.print(F(" [INFO] "));
+    Serial.println(message);
+    xSemaphoreGive(this->logger_mutex);
+  }
 }
 
 /**
@@ -50,37 +61,43 @@ void SerialLogger::Info(String message)
 size_t SerialLogger::Info_f(String format, ...)
 {
   char *buf = NULL;
+  int len = 0;
   va_list arg;
   va_list copy;
-  Serial.print("; ");
-  this->writeTime();
-  Serial.print(F(" [INFO] "));
+  if (xSemaphoreTake(this->logger_mutex, portMAX_DELAY))
+  {
+    Serial.print("; ");
+    this->writeTime();
+    Serial.print(F(" [INFO] "));
 
-  va_start(arg, format);
-  va_copy(copy, arg);
-  int len = vsnprintf(NULL, 0, format.c_str(), arg);
-    // determine the length first, before we attempt the actual conversion 
-  if(len < 0) {
-    // error condition, most likely in the format string. 
+    va_start(arg, format);
+    va_copy(copy, arg);
+    len = vsnprintf(NULL, 0, format.c_str(), arg);
+      // determine the length first, before we attempt the actual conversion 
+    if(len < 0) {
+      // error condition, most likely in the format string. 
+      va_end(arg);
+      va_end(copy);
+      return 0;
+    };
+
+    // allocate memory for the operation
+    buf = (char*) gen_malloc(len+1);
+    if(buf == NULL) {
+      // memory allocation error. 
+      va_end(arg);
+      va_end(copy);
+      return 0;
+    } 
+    len = vsnprintf(buf, len+1, format.c_str(), copy);
     va_end(arg);
     va_end(copy);
-    return 0;
-  };
 
-  // allocate memory for the operation
-  buf = (char*) heap_caps_malloc(len+1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if(buf == NULL) {
-    // memory allocation error. 
-    va_end(arg);
-    va_end(copy);
-    return 0;
-  } 
-  len = vsnprintf(buf, len+1, format.c_str(), copy);
-  va_end(arg);
-  va_end(copy);
-  len = Serial.print(buf);
-  free(buf);
-  Serial.println();
+    len = Serial.print(buf);
+    Serial.println();
+    free(buf);
+    xSemaphoreGive(this->logger_mutex);
+  }
   return len;
 }
 #pragma endregion 
@@ -93,10 +110,14 @@ size_t SerialLogger::Info_f(String format, ...)
  */  
 void SerialLogger::Error(String message)
 {
-  Serial.print("; ");
-  this->writeTime();
-  Serial.print(F(" [ERROR] "));
-  Serial.println(message);
+  if (xSemaphoreTake(this->logger_mutex, portMAX_DELAY))
+  { 
+    Serial.print("; ");
+    this->writeTime();
+    Serial.print(F(" [ERROR] "));
+    Serial.println(message);
+    xSemaphoreGive(this->logger_mutex);
+  }
 }
 
 /**
@@ -109,36 +130,41 @@ void SerialLogger::Error(String message)
 size_t SerialLogger::Error_f(String format, ...)
 {
   char *buf = NULL;
+  int len = 0;
   va_list arg;
   va_list copy;
-  Serial.print("; ");
-  this->writeTime();
-  Serial.print(F(" [ERROR] "));
+  if (xSemaphoreTake(this->logger_mutex, portMAX_DELAY))
+  {
+    Serial.print("; ");
+    this->writeTime();
+    Serial.print(F(" [ERROR] "));
 
-  va_start(arg, format);
-  va_copy(copy, arg);
-  int len = vsnprintf(NULL, 0, format.c_str(), arg);
-  if(len < 0) {
-    // error condition, most likely in the format string. 
+    va_start(arg, format);
+    va_copy(copy, arg);
+    len = vsnprintf(NULL, 0, format.c_str(), arg);
+    if(len < 0) {
+      // error condition, most likely in the format string. 
+      va_end(arg);
+      va_end(copy);
+      return 0;
+    };
+    // allocate memory for the operation
+    buf = (char*) gen_malloc(len+1);
+    if(buf == NULL) {
+      // memory allocation error. 
+      va_end(arg);
+      va_end(copy);
+      return 0;
+    } 
+    len = vsnprintf(buf, len+1, format.c_str(), copy);
     va_end(arg);
     va_end(copy);
-    return 0;
-  };
-  // allocate memory for the operation
-  buf = (char*) heap_caps_malloc(len+1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if(buf == NULL) {
-    // memory allocation error. 
-    va_end(arg);
-    va_end(copy);
-    return 0;
-  } 
-  len = vsnprintf(buf, len+1, format.c_str(), copy);
-  va_end(arg);
-  va_end(copy);
-  len = Serial.print(buf);
-  free(buf);
 
-  Serial.println();
+    len = Serial.print(buf);
+    Serial.println();
+    free(buf);
+    xSemaphoreGive(this->logger_mutex);
+  }
   return len;
 }
 #pragma endregion

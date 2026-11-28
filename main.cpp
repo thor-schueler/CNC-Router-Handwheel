@@ -223,7 +223,7 @@ void setup()
  */
 void loop()
 {
-  vTaskDelay(10000);
+  vTaskDelay(60000);
   Logger.Info_f(F("Free heap: %d"), ESP.getFreeHeap());
   Logger.Info_f(F("Wheel Runner Stack Usage: %d"), uxTaskGetStackHighWaterMark(wheel->_wheelRunner));
 }

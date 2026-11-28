@@ -560,7 +560,7 @@ void Wheel::wheel_runner(void* args)
         
         if(!_this->_has_emergency)
         {
-            String s = _this->format_string("G21G91%c%c%fF2000", 
+            String s = _this->format_string("$J=G21G91%c%c%fF2000", 
                 (char)_this->_selected_axis,
                 _this->_direction == -1 ? '-': '+' ,
                 _this->_selected_feed);

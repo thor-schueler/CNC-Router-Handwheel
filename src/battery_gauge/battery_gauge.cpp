@@ -112,7 +112,7 @@ void BatteryGauge::runner(void* args)
             _this->_wheel->write_battery_status(_this->_status);
         }
         Logger.Info_f(F("Battery Gauge Stack Usage: %d"), uxTaskGetStackHighWaterMark(_this->_task_handle));
-        vTaskDelay(pdMS_TO_TICKS(5000));
+        vTaskDelay(pdMS_TO_TICKS(30000));
     }
 }
 
