@@ -98,7 +98,7 @@ void connect_WiFi(void* args)
     vTaskDelay(pdMS_TO_TICKS(5000));
   }
 
-  vTaskDelete(wifi_task);
+  vTaskDelete(NULL);
   wifi_task=NULL;
 }
 
@@ -178,8 +178,8 @@ void setup()
   config.Initialize(false);
   Command_t::merge(&config.Commands, &Wheel::Commands);
   Logger.SetSpeed(config.baud_rate);
-  //HostLink::instance().set_suppress_logs(config.suppress_logging);
-  //HostLink::instance().set_suppress_status(config.suppress_status);
+  HostLink::instance().set_suppress_logs(config.suppress_logging);
+  HostLink::instance().set_suppress_status(config.suppress_status);
 
   //
   // Startup
