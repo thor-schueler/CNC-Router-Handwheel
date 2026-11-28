@@ -24,4 +24,4 @@ There is no ```setClockSource()```. Edit ```esp32-hal-uart.c``` (```packages\esp
 #define REF_TICK_BAUDRATE_LIMIT 200000  // this is maximum UART badrate using REF_TICK as clock
 ```
 
-+and repeat that after every core upgrade.
+and repeat that after every core upgrade.

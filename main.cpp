@@ -40,15 +40,15 @@
                                     // Wi-Fi permanently take most of the heap, so 18 KB free is normal with both on.
 
 /**
-+ * @brief Note on the UART clock. On the original ESP32 (and the ESP32-S2) the Arduino core runs the UART from the 
-+ * 1 MHz REF_TICK clock for baud rates up to 250000, so the rate does not change with the CPU frequency. The 
-+ * communication with Candle2 and the bridge needs 230400 baud, and with REF_TICK there we saw corrupted and 
-+ * garbled characters that go away when the UART runs from the 80 MHz APB clock instead. Since core 3.3.0 the 
-+ * clock can be selected: HostLink calls Serial.setClockSource(UART_CLK_SRC_APB) before every Serial.begin(), so 
-+ * the core does not need to be patched any more. The firmware therefore requires core 3.3.0 or newer.
-+ * @remarks The APB clock is 80 MHz as long as the CPU runs at 80 MHz or faster. If you ever lower the CPU 
-+ * frequency below that, the baud rate follows it.
-+ */
+ * @brief Note on the UART clock. On the original ESP32 (and the ESP32-S2) the Arduino core runs the UART from the 
+ * 1 MHz REF_TICK clock for baud rates up to 250000, so the rate does not change with the CPU frequency. The 
+ * communication with Candle2 and the bridge needs 230400 baud, and with REF_TICK there we saw corrupted and 
+ * garbled characters that go away when the UART runs from the 80 MHz APB clock instead. Since core 3.3.0 the 
+ * clock can be selected: HostLink calls Serial.setClockSource(UART_CLK_SRC_APB) before every Serial.begin(), so 
+ * the core does not need to be patched any more. The firmware therefore requires core 3.3.0 or newer.
+ * @remarks The APB clock is 80 MHz as long as the CPU runs at 80 MHz or faster. If you ever lower the CPU 
+ * frequency below that, the baud rate follows it.
+ */
 
 static Config config;
 Wheel *wheel = NULL;
