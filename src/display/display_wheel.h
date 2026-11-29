@@ -7,8 +7,22 @@
 #include "Arduino.h"
 #include "../display_spi/display_spi.h"
 #include "../battery_gauge/battery_status.h"
+#include "lcars_font.h"
 
 #define ARROW_MIDDLE_ADJ(i) (uint8_t)((i <= 5) ? std::ceil(static_cast<float>(i) / 2) : std::floor(static_cast<float>(i - 1) / 3))
+
+/**
+ * @brief Packs 8 bit r, g, b into the RGB565 value the display functions take. Same arithmetic as
+ * DISPLAY_SPI::RGB_to_565, but usable in constants.
+ */
+constexpr uint16_t lcars_rgb565(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | ((b & 0xF8) >> 3); }
+
+// Colours of the LCARS background (assets/lcars.png). Fills and text backgrounds must match the image exactly.
+constexpr uint16_t LCARS_ORANGE     = lcars_rgb565(252, 112, 0);   // bars and status tile
+constexpr uint16_t LCARS_CELL_BG    = lcars_rgb565(24, 32, 40);    // dark value cells (X, Y, Z, axis, feed, battery estimate)
+constexpr uint16_t LCARS_PANEL_BG   = lcars_rgb565(32, 48, 56);    // the big terminal and splash panel
+constexpr uint16_t LCARS_VALUE_TEXT = lcars_rgb565(0, 252, 64);    // borg green: values and terminal text
+constexpr uint16_t LCARS_ARROW_IDLE = lcars_rgb565(72, 88, 96);    // direction arrow of an axis that is not selected
 
 typedef enum { X=88, Y=89, Z=90, NA=255 } Axis;
 struct Feed { 
@@ -86,6 +100,9 @@ class DISPLAY_Wheel:public DISPLAY_SPI
 		 * @param newline - True to add a carriage return
 		 */
 		void w_area_print(String s, uint16_t color, bool newline);
+
+		/** Line height of the working area (terminal) in pixels. Must be even (window_scroll requirement). */
+		static constexpr int TERMINAL_LINE_HEIGHT = 12;
 
 		/**
 		 * @brief Tests the display by going through a routine of drawing various
@@ -177,6 +194,24 @@ class DISPLAY_Wheel:public DISPLAY_SPI
 		void window_scroll(int16_t x, int16_t y, int16_t wid, int16_t ht, int16_t dx, int16_t dy, uint8_t *bufh, uint8_t *bufl, uint8_t increment=1);
 
 	private: 
+		/** Width in pixels of a string in a bitmap font. */
+		int glyph_string_width(const char* s, const LcarsFont& font);
+
+		/**
+		 * @brief Draws a string with a bitmap font, right aligned in a field. The whole field is composed in memory and 
+		 * written in one transfer, so the value does not flicker when it changes. Glyphs are blended between the 
+		 * background and the text colour using their coverage maps (anti-aliased).
+		 * @param s - the text. Characters the font does not have are skipped.
+		 * @param x - left edge of the field
+		 * @param y - top edge of the field
+		 * @param field_w - width of the field in pixels. Text wider than the field is cut off on the left.
+		 * @param font - the bitmap font
+		 * @param fg - text colour (RGB565)
+		 * @param bg - background colour (RGB565): must be the colour of the image behind the field
+		 * @param right_align - true to right align the text in the field (values), false to left align it (messages)
+		 */
+		void draw_glyph_string(const char* s, int16_t x, int16_t y, int16_t field_w, const LcarsFont& font, uint16_t fg, uint16_t bg, bool right_align = true);
+
 		/**
 		 * @brief Counts the number of lines in a string (based on the number of newline characters)
 		 * @param s - The string to count lines in

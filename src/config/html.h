@@ -8,28 +8,100 @@ const char index_html[] PROGMEM = R"rawliteral(
 <head>
   <title>CNC Wheel Configuration</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#202021">
   <meta name="author" content="Thor Schueler">
+  <style>
+    /* Colours follow the CNCjs dark theme (theme.styl, data-color-mode dark).
+       Keep percent signs out of this page: the template processor reads them as placeholders. */
+    :root {
+      color-scheme: dark;
+      --content-bg: #1e1e1e;  --surface: #252526;  --surface-alt: #2a2a2b;  --header-bg: #2d2d2e;
+      --nav-bg: #202021;      --well-bg: #1f1f20;  --border: #3c3c3c;        --border-strong: #4a4a4a;
+      --text: #e4e4e4;        --text-secondary: #bdbdbd;  --text-muted: #9a9a9a;  --placeholder: #777;
+      --link: #6ea8f0;        --focus: #4da3ff;
+      --btn-top: #3a3a3a;     --btn-bottom: #2f2f2f;  --btn-hover-top: #444;  --btn-hover-bottom: #383838;
+      --primary: #00799f;     --primary-border: #0096cc;  --primary-hover: #00607f;
+      --ok: #6ea8f0;          --error: #e57373;
+      --info-bg: #14263a;     --info-border: #2d4a6b;
+    }
+    * { box-sizing: border-box; }
+    html { background: var(--content-bg); }
+    body {
+      margin: 0; background: var(--content-bg); color: var(--text);
+      font: 14px/1.5 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    }
+    header.bar {
+      background: var(--nav-bg); border-bottom: 1px solid var(--border);
+      padding: 10px 16px; display: flex; align-items: center; gap: 10px;
+    }
+    header.bar h1 { margin: 0; font-size: 18px; font-weight: 500; color: var(--text); }
+    main { max-width: 1180px; margin: 0 auto; padding: 16px; }
+    .widget {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 3px;
+      margin: 0 0 16px 0; padding: 0;
+    }
+    .widget > h3 {
+      margin: 0; padding: 8px 12px; background: var(--header-bg); border-bottom: 1px solid var(--border);
+      font-size: 14px; font-weight: 600; color: var(--text); border-radius: 3px 3px 0 0;
+    }
+    .body { padding: 12px; }
+    .field { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 0 0 10px 0; }
+    .field > label { color: var(--text-secondary); }
+    .check { display: flex; align-items: center; gap: 8px; margin: 0 0 10px 0; }
+    .check label { color: var(--text); }
+    .hint { color: var(--text-muted); font-size: 12px; margin: -4px 0 10px 28px; }
+    input[type=text], input[type=password], input[type=number] {
+      background: var(--well-bg); color: var(--text); border: 1px solid var(--border-strong);
+      border-radius: 3px; padding: 5px 8px; font: inherit; min-width: 0;
+    }
+    input::placeholder { color: var(--placeholder); }
+    input:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 2px rgba(77, 163, 255, .35); }
+    input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--primary-border); margin: 0; }
+    .scroll { overflow-x: auto; }
+    table { border-collapse: collapse; }
+    th { text-align: left; color: var(--text-muted); font-weight: 600; font-size: 12px; padding: 4px 6px; white-space: nowrap; border-bottom: 1px solid var(--border); }
+    td { padding: 4px 6px; border-bottom: 1px solid #333; }
+    td input[type=text] { width: 130px; }
+    td:nth-child(2) input, td:nth-child(4) input { width: 240px; }
+    td:nth-child(n+5), th:nth-child(n+5) { text-align: center; }
+    td:nth-child(n+5) input { margin: 0 auto; display: block; }
+    input[type=submit] {
+      background: var(--primary); color: #fff; border: 1px solid var(--primary-border); border-radius: 3px;
+      padding: 7px 18px; font: inherit; font-weight: 600; cursor: pointer;
+    }
+    input[type=submit]:hover { background: var(--primary-hover); }
+    .notice { margin: 12px 0 0 0; padding: 8px 12px; border: 1px solid var(--info-border); background: var(--info-bg); border-radius: 3px; color: var(--text); }
+    .notice.ok { color: var(--ok); }
+    .notice.error { color: var(--error); }
+    footer { text-align: center; padding: 8px 0 20px 0; color: #5c5c5c; font-size: 11px; }
+    @media (max-width: 640px) { .field { grid-template-columns: minmax(0, 1fr); } .hint { margin-left: 0; } }
+  </style>
 </head>
 <body>
-  <article>
-    <header>
-      <h1>CNC Wheel Configuration</h1>
-    </header>
-    <section>
-      <form action="/" method="post">
+  <header class="bar">
+    <h1>CNC Wheel Configuration</h1>
+  </header>
+  <main>
+    <form action="/" method="post">
+      <section class="widget">
         <h3>WIFI/BT Configuration</h3>
-        <input type="checkbox" id="ENABLE_WIFI" name="ENABLE_WIFI" %ENABLE_WIFI%><label for="ENABLE_WIFI"> Enable WIFI</label><br>
-        <label for="HOSTNAME">Host Name:</label><br><input maxlength="32" size="32" type="text" id="HOSTNAME" name="HOSTNAME" value="%HOSTNAME%"><br>
-        <label for="SSID">Wlan Name (SSID):</label><br><input maxlength="32" size="32" type="text" id="SSID" name="SSID" value="%SSID%"><br>
-        <label for="psw">Password:</label><br><input type="password" id="psw" maxlength="32" size="32" name="psw" value="%PWD%"><br><br>
-        <input type="checkbox" id="ENABLE_BT" name="ENABLE_BT" %ENABLE_BT%><label for="ENABLE_BT"> Enable Bluetooth</label><br>
-        <label for="BT_DEVICE_NAME">Bluetooth Device Name:</label><br><input maxlength="32" size="32" type="text" id="BT_DEVICE_NAME" name="BT_DEVICE_NAME" value="%BT_DEVICE_NAME%"><br>
-        <hr/>
+        <div class="body">
+          <div class="check"><input type="checkbox" id="ENABLE_WIFI" name="ENABLE_WIFI" %ENABLE_WIFI%><label for="ENABLE_WIFI">Enable WIFI</label></div>
+          <div class="field"><label for="HOSTNAME">Host Name:</label><input maxlength="32" size="32" type="text" id="HOSTNAME" name="HOSTNAME" value="%HOSTNAME%"></div>
+          <div class="field"><label for="SSID">Wlan Name (SSID):</label><input maxlength="32" size="32" type="text" id="SSID" name="SSID" value="%SSID%"></div>
+          <div class="field"><label for="psw">Password:</label><input type="password" id="psw" maxlength="32" size="32" name="psw" value="%PWD%"></div>
+          <div class="check"><input type="checkbox" id="ENABLE_BT" name="ENABLE_BT" %ENABLE_BT%><label for="ENABLE_BT">Enable Bluetooth</label></div>
+          <div class="field"><label for="BT_DEVICE_NAME">Bluetooth Device Name:</label><input maxlength="32" size="32" type="text" id="BT_DEVICE_NAME" name="BT_DEVICE_NAME" value="%BT_DEVICE_NAME%"></div>
+        </div>
+      </section>
+      <section class="widget">
         <h3>Command Configuration</h3>
-        <table border="0"> 
+        <div class="body scroll">
+          <table>
             <tr><th>Name</th><th>Command</th><th>Alternate Name</th><th>Alternate command</th><th>Zero X</th><th>Zero Y</th><th>Zero Z</th></tr>
             <tr>
-                <td><input type="text" maxlength="24" size=16" id="1_CMD_NAME" name="1_CMD_NAME" value="%1_CMD_NAME%"></td> 
+                <td><input type="text" maxlength="24" size="16" id="1_CMD_NAME" name="1_CMD_NAME" value="%1_CMD_NAME%"></td> 
                 <td><input type="text" maxlength="128" size="48" id="1_CMD" name="1_CMD" value="%1_CMD%"></td>
                 <td><input type="text" maxlength="24" size="16" id="1_CMD_NAME_ALT" name="1_CMD_NAME_ALT" value="%1_CMD_NAME_ALT%"></td>
                 <td><input type="text" maxlength="128" size="48" id="1_CMD_ALT" name="1_CMD_ALT" value="%1_CMD_ALT%"></td>
@@ -81,7 +153,7 @@ const char index_html[] PROGMEM = R"rawliteral(
                 <td><input type="checkbox" id="6_CMD_0X" name="6_CMD_0X" %6_CMD_0X%></td>
                 <td><input type="checkbox" id="6_CMD_0Y" name="6_CMD_0Y" %6_CMD_0Y%></td>
                 <td><input type="checkbox" id="6_CMD_0Z" name="6_CMD_0Z" %6_CMD_0Z%></td>
-            </tr> 
+            </tr>
             <tr>
                 <td><input type="text" maxlength="24" size="16" id="7_CMD_NAME" name="7_CMD_NAME" value="%7_CMD_NAME%"></td> 
                 <td><input type="text" maxlength="128" size="48" id="7_CMD" name="7_CMD" value="%7_CMD%"></td>
@@ -90,7 +162,7 @@ const char index_html[] PROGMEM = R"rawliteral(
                 <td><input type="checkbox" id="7_CMD_0X" name="7_CMD_0X" %7_CMD_0X%></td>
                 <td><input type="checkbox" id="7_CMD_0Y" name="7_CMD_0Y" %7_CMD_0Y%></td>
                 <td><input type="checkbox" id="7_CMD_0Z" name="7_CMD_0Z" %7_CMD_0Z%></td>
-            </tr> 
+            </tr>
             <tr>
                 <td><input type="text" maxlength="24" size="16" id="8_CMD_NAME" name="8_CMD_NAME" value="%8_CMD_NAME%"></td> 
                 <td><input type="text" maxlength="128" size="48" id="8_CMD" name="8_CMD" value="%8_CMD%"></td>
@@ -108,7 +180,7 @@ const char index_html[] PROGMEM = R"rawliteral(
                 <td><input type="checkbox" id="9_CMD_0X" name="9_CMD_0X" %9_CMD_0X%></td>
                 <td><input type="checkbox" id="9_CMD_0Y" name="9_CMD_0Y" %9_CMD_0Y%></td>
                 <td><input type="checkbox" id="9_CMD_0Z" name="9_CMD_0Z" %9_CMD_0Z%></td>
-            </tr>            
+            </tr>
             <tr>
                 <td><input type="text" maxlength="24" size="16" id="10_CMD_NAME" name="10_CMD_NAME" value="%10_CMD_NAME%"></td> 
                 <td><input type="text" maxlength="128" size="48" id="10_CMD" name="10_CMD" value="%10_CMD%"></td>
@@ -117,7 +189,7 @@ const char index_html[] PROGMEM = R"rawliteral(
                 <td><input type="checkbox" id="10_CMD_0X" name="10_CMD_0X" %10_CMD_0X%></td>
                 <td><input type="checkbox" id="10_CMD_0Y" name="10_CMD_0Y" %10_CMD_0Y%></td>
                 <td><input type="checkbox" id="10_CMD_0Z" name="10_CMD_0Z" %10_CMD_0Z%></td>
-            </tr>      
+            </tr>
             <tr>
                 <td><input type="text" maxlength="24" size="16" id="11_CMD_NAME" name="11_CMD_NAME" value="%11_CMD_NAME%"></td> 
                 <td><input type="text" maxlength="128" size="48" id="11_CMD" name="11_CMD" value="%11_CMD%"></td>
@@ -126,7 +198,7 @@ const char index_html[] PROGMEM = R"rawliteral(
                 <td><input type="checkbox" id="11_CMD_0X" name="11_CMD_0X" %11_CMD_0X%></td>
                 <td><input type="checkbox" id="11_CMD_0Y" name="11_CMD_0Y" %11_CMD_0Y%></td>
                 <td><input type="checkbox" id="11_CMD_0Z" name="11_CMD_0Z" %11_CMD_0Z%></td>
-            </tr>      
+            </tr>
             <tr>
                 <td><input type="text" maxlength="24" size="16" id="12_CMD_NAME" name="12_CMD_NAME" value="%12_CMD_NAME%"></td> 
                 <td><input type="text" maxlength="128" size="48" id="12_CMD" name="12_CMD" value="%12_CMD%"></td>
@@ -135,24 +207,28 @@ const char index_html[] PROGMEM = R"rawliteral(
                 <td><input type="checkbox" id="12_CMD_0X" name="12_CMD_0X" %12_CMD_0X%></td>
                 <td><input type="checkbox" id="12_CMD_0Y" name="12_CMD_0Y" %12_CMD_0Y%></td>
                 <td><input type="checkbox" id="12_CMD_0Z" name="12_CMD_0Z" %12_CMD_0Z%></td>
-            </tr>              
-        </table>
-        <hr/>        
+            </tr>
+          </table>
+        </div>
+      </section>
+      <section class="widget">
         <h3>Connection Settings</h3>
-        <label for="BAUDRATE">Serial Connection Baudrate:</label><br><input type="number" maxlength="16" size="16" id="BAUDRATE" name="BAUDRATE" value="%BAUDRATE%"><br>
-        <input type="checkbox" id="CANCEL_JOG" name="CANCEL_JOG" %CANCEL_JOG%><label for="CANCEL_JOG"> Cancel the jog (0x85) when the wheel changes direction or axis</label><br>
-        <small>Useful when the wheel is connected straight to the controller (for example Candle). Leave it off when the bridge is in between: it already merges opposite jogs.</small><br>
-        <input type="checkbox" id="SUPPRESS_LOGGING" name="SUPPRESS_LOGGING" %SUPPRESS_LOGGING%><label for="SUPPRESS_LOGGING"> Do not send log lines to the host (USB and Bluetooth)</label><br>
-        <input type="checkbox" id="SUPPRESS_STATUS" name="SUPPRESS_STATUS" %SUPPRESS_STATUS%><label for="SUPPRESS_STATUS"> Do not send the status report ((MSG, [HW:...])) to the host</label><br>
-        <hr/>
-        <input type="submit" value="Save Configuration">
-      </form> 
-      %PLEASE_RESTART%
-      %SUCCESSFULLY_CONNECTED%
-    </section>
-    <footer>
-      <p style="color:Gainsboro; font-size: x-small;">copyright 2018-2026 - theRealThor.</p>
-    </footer>
+        <div class="body">
+          <div class="field"><label for="BAUDRATE">Serial Connection Baudrate:</label><input type="number" maxlength="16" size="16" id="BAUDRATE" name="BAUDRATE" value="%BAUDRATE%"></div>
+          <div class="check"><input type="checkbox" id="CANCEL_JOG" name="CANCEL_JOG" %CANCEL_JOG%><label for="CANCEL_JOG">Cancel the jog (0x85) when the wheel changes direction or axis</label></div>
+          <div class="hint">Useful when the wheel is connected straight to the controller (for example Candle). Leave it off when the bridge is in between: it already merges opposite jogs.</div>
+          <div class="check"><input type="checkbox" id="SUPPRESS_LOGGING" name="SUPPRESS_LOGGING" %SUPPRESS_LOGGING%><label for="SUPPRESS_LOGGING">Do not send log lines to the host (USB and Bluetooth)</label></div>
+          <div class="check"><input type="checkbox" id="SUPPRESS_STATUS" name="SUPPRESS_STATUS" %SUPPRESS_STATUS%><label for="SUPPRESS_STATUS">Do not send the status report ((MSG, [HW:...])) to the host</label></div>
+        </div>
+      </section>
+      <input type="submit" value="Save Configuration">
+    </form>
+    %PLEASE_RESTART%
+    %SUCCESSFULLY_CONNECTED%
+  </main>
+  <footer>
+    <p>copyright 2018-2026 - theRealThor.</p>
+  </footer>
 </body>
 </html>)rawliteral";
 

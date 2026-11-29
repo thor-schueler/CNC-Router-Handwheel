@@ -277,9 +277,9 @@ String Config::processor(const String &var)
 {
   std::regex pattern("([0-9]{1,})_CMD_?(NAME)?_?(ALT)?(0X)?(0Y)?(0Z)?");
   std::cmatch match;
-  if (var == "SUCCESSFULLY_CONNECTED" && this->wifi_connected == true) return F("<p style=\"color:green;\">Successfully connected to WiFi!</p>");
-  if (var == "SUCCESSFULLY_CONNECTED" && this->wifi_connected == false) return F("<p style=\"color:red;\">Not connected to WiFi!</p>");
-  if (var == "PLEASE_RESTART" && this->values_saved == true) return F("<p>Settings saved! Please restart the controller.</p>");
+  if (var == "SUCCESSFULLY_CONNECTED" && this->wifi_connected == true) return F("<p class=\"notice ok\">Successfully connected to WiFi!</p>");
+  if (var == "SUCCESSFULLY_CONNECTED" && this->wifi_connected == false) return F("<p class=\"notice error\">Not connected to WiFi!</p>");
+  if (var == "PLEASE_RESTART" && this->values_saved == true) return F("<p class=\"notice\">Settings saved! Please restart the controller.</p>");
   if (var == "PLEASE_RESTART" && this->values_saved == false) return F("");
   if (var == "SSID") return this->ssid;
   if (var == "PWD") return this->password;
