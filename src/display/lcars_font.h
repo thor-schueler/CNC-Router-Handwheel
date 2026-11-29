@@ -37,4 +37,7 @@ extern const LcarsFont lcars_feed;
 /** The axis letters X, Y and Z. */
 extern const LcarsFont lcars_axis;
 
+/** Printable ASCII (32 to 126), 9 pixels high with a 7 pixel cap height, proportional. For the battery text and the message bars. */
+extern const LcarsFont lcars_small;
+
 #endif // _LCARS_FONT_H_

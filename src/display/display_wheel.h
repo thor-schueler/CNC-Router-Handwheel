@@ -101,6 +101,9 @@ class DISPLAY_Wheel:public DISPLAY_SPI
 		 */
 		void w_area_print(String s, uint16_t color, bool newline);
 
+		/** Line height of the working area (terminal) in pixels. Must be even (window_scroll requirement). */
+		static constexpr int TERMINAL_LINE_HEIGHT = 12;
+
 		/**
 		 * @brief Tests the display by going through a routine of drawing various
 		 * shapes and information
@@ -191,6 +194,9 @@ class DISPLAY_Wheel:public DISPLAY_SPI
 		void window_scroll(int16_t x, int16_t y, int16_t wid, int16_t ht, int16_t dx, int16_t dy, uint8_t *bufh, uint8_t *bufl, uint8_t increment=1);
 
 	private: 
+		/** Width in pixels of a string in a bitmap font. */
+		int glyph_string_width(const char* s, const LcarsFont& font);
+
 		/**
 		 * @brief Draws a string with a bitmap font, right aligned in a field. The whole field is composed in memory and 
 		 * written in one transfer, so the value does not flicker when it changes. Glyphs are blended between the 
@@ -202,8 +208,9 @@ class DISPLAY_Wheel:public DISPLAY_SPI
 		 * @param font - the bitmap font
 		 * @param fg - text colour (RGB565)
 		 * @param bg - background colour (RGB565): must be the colour of the image behind the field
+		 * @param right_align - true to right align the text in the field (values), false to left align it (messages)
 		 */
-		void draw_glyph_string(const char* s, int16_t x, int16_t y, int16_t field_w, const LcarsFont& font, uint16_t fg, uint16_t bg);
+		void draw_glyph_string(const char* s, int16_t x, int16_t y, int16_t field_w, const LcarsFont& font, uint16_t fg, uint16_t bg, bool right_align = true);
 
 		/**
 		 * @brief Counts the number of lines in a string (based on the number of newline characters)

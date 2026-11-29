@@ -83,40 +83,85 @@ size_t DISPLAY_Wheel::print(uint8_t *st, int16_t x, int16_t y, int16_t xo, int16
 };
 
 /**
- * @brief Print a string in the working area. Advances the cursor to keep track of position
- * @param c - Font color to use.
+ * @brief Measures the width in pixels of a string in a bitmap font. Characters without a glyph are skipped.
+ */
+int DISPLAY_Wheel::glyph_string_width(const char* s, const LcarsFont& font)
+{
+    int total = 0, n = 0;
+    for(const char* p = s; *p; p++)
+    {
+        for(uint8_t g = 0; g < font.count; g++)
+        {
+            if(font.glyphs[g].ch == *p) { total += font.glyphs[g].w + (n ? font.gap : 0); n++; break; }
+        }
+    }
+    return total;
+}
+
+/**
+ * @brief Print a string in the working area with the LCARS small font. Wraps at the right edge of the
+ *        area (at a space where possible), honours embedded newlines and scrolls when the area is full.
+ *        The cursor is kept in pixels relative to the top left corner of the area.
  * @param s - String to print
+ * @param c - Font color to use.
+ * @param newline - true to move the cursor to the start of the next line afterwards
  */
 void DISPLAY_Wheel::w_area_print(String s, uint16_t c, bool newline)
 {
+    const int W = w_area_x2 - w_area_x1;
+    const int H = w_area_y2 - w_area_y1;
+    const int LH = TERMINAL_LINE_HEIGHT;
+
     if(!w_area_initialized)
     {
-      fill_rect(w_area_x1, w_area_y1, w_area_x2-w_area_x1, w_area_y2-w_area_y1, LCARS_PANEL_BG);
+      fill_rect(w_area_x1, w_area_y1, W, H, LCARS_PANEL_BG);
       w_area_initialized = true;
     }
-    set_text_color(c);
-    set_text_back_color(LCARS_PANEL_BG);
-    set_text_size(1);
 
-    int lines = count_lines(s);
-    while(w_area_y1 + w_area_cursor_y > w_area_y2 - lines*(text_size*8 + LINE_SPACING))
-    {
-        // scroll display area to make space
-        window_scroll(w_area_x1, w_area_y1, w_area_x2-w_area_x1, w_area_y2-w_area_y1, 
-            0, text_size*8 + LINE_SPACING, buf1, buf2, text_size*8 + LINE_SPACING);
-        w_area_cursor_y = w_area_cursor_y - text_size*8 - LINE_SPACING;
-    }
-
-    print_string(s, w_area_cursor_x, w_area_cursor_y, w_area_x1, w_area_y1);
-    w_area_cursor_x = get_text_X_cursor();
-    w_area_cursor_y = get_text_Y_cursor();
-    if(newline)
-    {
-        print_string("\n", w_area_cursor_x, w_area_cursor_y, w_area_x1, w_area_y1);
+    // moves to the next line, scrolling the area up when the next line would not fit
+    auto next_line = [&]() {
         w_area_cursor_x = 0;
-        w_area_cursor_y = get_text_Y_cursor();
-    }
+        w_area_cursor_y += LH;
+    };
+    auto ensure_room = [&]() {
+        while(w_area_cursor_y + LH > H)
+        {
+            window_scroll(w_area_x1, w_area_y1, W, H, 0, LH, buf1, buf2, LH);
+            w_area_cursor_y -= LH;
+        }
+    };
+    auto flush = [&](const String& seg) {
+        if(seg.length() == 0) return;
+        int w = glyph_string_width(seg.c_str(), lcars_small);
+        if(w <= 0) return;
+        ensure_room();
+        draw_glyph_string(seg.c_str(), w_area_x1 + w_area_cursor_x, w_area_y1 + w_area_cursor_y, w, lcars_small, c, LCARS_PANEL_BG, false);
+        w_area_cursor_x += w;
+    };
 
+    String seg;
+    for(size_t k = 0; k < s.length(); k++)
+    {
+        char ch = s[k];
+        if(ch == '\r') continue;
+        if(ch == '\n') { flush(seg); seg = ""; next_line(); continue; }
+
+        String trial = seg + ch;
+        if(w_area_cursor_x + glyph_string_width(trial.c_str(), lcars_small) > W && seg.length() > 0)
+        {
+            // overflow: break at the last space of the segment, otherwise right here
+            int sp = seg.lastIndexOf(' ');
+            String rest;
+            if(sp > 0) { rest = seg.substring(sp + 1); seg = seg.substring(0, sp); }
+            flush(seg);
+            next_line();
+            seg = rest;
+            if(ch == ' ' && seg.length() == 0) continue;     // do not start a line with the space we broke on
+        }
+        seg += ch;
+    }
+    flush(seg);
+    if(newline) next_line();
 }
 
 /**
@@ -422,7 +467,7 @@ static void format_fixed3(float v, char* out, size_t n)
 /**
  * @brief Draws a string with a bitmap font, right aligned in a field. See the declaration.
  */
-void DISPLAY_Wheel::draw_glyph_string(const char* s, int16_t x, int16_t y, int16_t field_w, const LcarsFont& font, uint16_t fg, uint16_t bg)
+void DISPLAY_Wheel::draw_glyph_string(const char* s, int16_t x, int16_t y, int16_t field_w, const LcarsFont& font, uint16_t fg, uint16_t bg, bool right_align)
 {
     // total width of the text
     int total = 0, n = 0;
@@ -444,7 +489,7 @@ void DISPLAY_Wheel::draw_glyph_string(const char* s, int16_t x, int16_t y, int16
     int br = (((bg >> 11) & 0x1F) * 63 / 31) << 2, bgc = ((bg >> 5) & 0x3F) << 2, bb = ((bg & 0x1F) * 63 / 31) << 2;
     for(size_t i = 0; i < (size_t)field_w * font.h; i++) { buf[i*3] = br; buf[i*3+1] = bgc; buf[i*3+2] = bb; }
 
-    int pos = field_w - total;                    // right aligned
+    int pos = right_align ? field_w - total : 0;
     bool first = true;
     for(const char* p = s; *p; p++)
     {
@@ -526,39 +571,45 @@ void DISPLAY_Wheel::write_battery_status(BatteryStatus_t status)
       }
 
       // write actual soc percentage
-      fill_rect(5, 294, 22, 9, RGB_to_565(32,96,252));
-      print_string(String(status.state_of_charge) + "%", 5, 294); 
+      char soc[8];
+      snprintf(soc, sizeof soc, "%u%%", (unsigned)status.state_of_charge);
+      draw_glyph_string(soc, 5, 294, 22, lcars_small, 0xffff, RGB_to_565(32,96,252), false);
     }
 
     // write cell voltage and charge rate
     if(is_first || status.vcell != last_vcell)
     {
       last_vcell = status.vcell;
-      fill_rect(5, 276, 60, 9, RGB_to_565(32,96,252));
-      print_string(String(status.vcell/1000.0, 2) + "V", 5, 276);
+      char v[12];
+      int mv = (int)(status.vcell + 5) / 10;      // hundredths of a volt, rounded
+      snprintf(v, sizeof v, "%d.%02dV", mv / 100, mv % 100);
+      draw_glyph_string(v, 5, 276, 60, lcars_small, 0xffff, RGB_to_565(32,96,252), false);
     }
     if(is_first || status.c_rate != last_c_rate)
     {
       last_c_rate = status.c_rate;
-      fill_rect(5, 285, 60, 9, RGB_to_565(32,96,252));
-      if(last_c_rate > 0.1 || last_c_rate < -0.1) print_string(String(status.c_rate) + "%/hr", 5, 285);
+      char r[20] = "";
+      if(last_c_rate > 0.1 || last_c_rate < -0.1)
+      {
+        float a = last_c_rate < 0 ? -last_c_rate : last_c_rate;
+        int t = (int)(a * 100 + 0.5f);              // two decimals, like String(float)
+        snprintf(r, sizeof r, "%s%d.%02d%%/hr", last_c_rate < 0 ? "-" : "", t / 100, t % 100);
+      }
+      draw_glyph_string(r, 5, 285, 60, lcars_small, 0xffff, RGB_to_565(32,96,252), false);
     }
 
-    fill_rect(79, 293, 105, 18, LCARS_CELL_BG);
-    set_text_back_color(LCARS_CELL_BG);
-    set_text_color(LCARS_VALUE_TEXT);
+    const char* est_head = "";
     if((status.c_rate < -0.1 || status.c_rate > 0.1) && ((status.time_to_full > 0 && status.time_to_full < INFINITY) || (status.time_to_empty > 0 &&status.time_to_empty < INFINITY)))
     {
-      print_string(String("Est to ") + (status.c_rate >= 0.0 ? "full: " : "empty: "), 79, 293);
-      if(status.c_rate > 0.0 && status.time_to_full > 0 && status.time_to_full < INFINITY)
-      {
-        print_time_string(status.time_to_full, 79, 303);
-      }
-      else if(status.c_rate < 0.0 && status.time_to_empty > 0 && status.time_to_empty < INFINITY)
-      {
-        print_time_string(status.time_to_empty, 79, 303);
-      }
+      est_head = status.c_rate >= 0.0 ? "Est to full:" : "Est to empty:";
     }
+    draw_glyph_string(est_head, 79, 293, 105, lcars_small, LCARS_VALUE_TEXT, LCARS_CELL_BG, false);
+    if(est_head[0] != 0 && status.c_rate > 0.0 && status.time_to_full > 0 && status.time_to_full < INFINITY)
+      print_time_string(status.time_to_full, 79, 303);
+    else if(est_head[0] != 0 && status.c_rate < 0.0 && status.time_to_empty > 0 && status.time_to_empty < INFINITY)
+      print_time_string(status.time_to_empty, 79, 303);
+    else
+      draw_glyph_string("", 79, 303, 105, lcars_small, LCARS_VALUE_TEXT, LCARS_CELL_BG, false);
   }
 
 /**
@@ -571,7 +622,7 @@ void DISPLAY_Wheel::write_battery_status(BatteryStatus_t status)
 void DISPLAY_Wheel::print_time_string(uint32_t time_seconds, uint16_t x, uint16_t y)
 {
   String s = (time_seconds >= 172800) ? String(int(time_seconds/86400)) + "d " + String((int(time_seconds)%86400)/3600) + "hrs " + String(((int(time_seconds)%3600))/60) + "min" : (time_seconds >= 3600 ? String(int(time_seconds/3600)) + "hrs " + String((int(time_seconds)%3600)/60) + "min" : String(int(time_seconds/60)) + " min");
-  print_string(s, x, y);
+  draw_glyph_string(s.c_str(), x, y, 105, lcars_small, LCARS_VALUE_TEXT, LCARS_CELL_BG, false);
 }
 
 
@@ -581,11 +632,7 @@ void DISPLAY_Wheel::print_time_string(uint32_t time_seconds, uint16_t x, uint16_
  */
 void DISPLAY_Wheel::write_command(String c)
 {
-    fill_rect(136, 101, 300, 9, LCARS_ORANGE);
-    set_text_back_color(LCARS_ORANGE);
-    set_text_color(0xffffff);
-    set_text_size(1);
-    print_string(c, 141, 101);  
+    draw_glyph_string(c.c_str(), 141, 100, 295, lcars_small, 0xffff, LCARS_ORANGE, false);
 }
 
 /**
@@ -668,11 +715,6 @@ void DISPLAY_Wheel::write_status(const String &format, ...)
     va_list copy;
     va_list args; 
 
-    fill_rect(136, 114, 300, 9, LCARS_ORANGE);
-    set_text_back_color(LCARS_ORANGE);
-    set_text_color(0xffffff);
-    set_text_size(1);
-
     // Determine the size of the formatted string 
     va_start(args, format); 
     va_copy(copy, args);
@@ -698,7 +740,7 @@ void DISPLAY_Wheel::write_status(const String &format, ...)
     va_end(copy); 
     va_end(args);
 
-    print_string(String(buf), 141, 114);
+    draw_glyph_string(buf, 141, 114, 295, lcars_small, 0xffff, LCARS_ORANGE, false);
     free(buf);  
 }
 
@@ -710,7 +752,7 @@ void DISPLAY_Wheel::write_x(float x)
 {
     char buf[16];
     format_fixed3(x, buf, sizeof buf);
-    draw_glyph_string(buf, 116, 50, 99, lcars_value, LCARS_VALUE_TEXT, LCARS_CELL_BG);
+    draw_glyph_string(buf, 118, 57, 102, lcars_value, LCARS_VALUE_TEXT, LCARS_CELL_BG);
 }
 
 /**
@@ -721,7 +763,7 @@ void DISPLAY_Wheel::write_y(float y)
 {
     char buf[16];
     format_fixed3(y, buf, sizeof buf);
-    draw_glyph_string(buf, 225, 50, 99, lcars_value, LCARS_VALUE_TEXT, LCARS_CELL_BG);
+    draw_glyph_string(buf, 227, 57, 102, lcars_value, LCARS_VALUE_TEXT, LCARS_CELL_BG);
 }
 
 /**
@@ -732,7 +774,7 @@ void DISPLAY_Wheel::write_z(float z)
 {
     char buf[16];
     format_fixed3(z, buf, sizeof buf);
-    draw_glyph_string(buf, 335, 50, 99, lcars_value, LCARS_VALUE_TEXT, LCARS_CELL_BG);
+    draw_glyph_string(buf, 337, 57, 102, lcars_value, LCARS_VALUE_TEXT, LCARS_CELL_BG);
 }
 
 /**
