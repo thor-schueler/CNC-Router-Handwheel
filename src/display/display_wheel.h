@@ -7,6 +7,7 @@
 #include "Arduino.h"
 #include "../display_spi/display_spi.h"
 #include "../battery_gauge/battery_status.h"
+#include "lcars_font.h"
 
 #define ARROW_MIDDLE_ADJ(i) (uint8_t)((i <= 5) ? std::ceil(static_cast<float>(i) / 2) : std::floor(static_cast<float>(i - 1) / 3))
 
@@ -190,6 +191,20 @@ class DISPLAY_Wheel:public DISPLAY_SPI
 		void window_scroll(int16_t x, int16_t y, int16_t wid, int16_t ht, int16_t dx, int16_t dy, uint8_t *bufh, uint8_t *bufl, uint8_t increment=1);
 
 	private: 
+		/**
+		 * @brief Draws a string with a bitmap font, right aligned in a field. The whole field is composed in memory and 
+		 * written in one transfer, so the value does not flicker when it changes. Glyphs are blended between the 
+		 * background and the text colour using their coverage maps (anti-aliased).
+		 * @param s - the text. Characters the font does not have are skipped.
+		 * @param x - left edge of the field
+		 * @param y - top edge of the field
+		 * @param field_w - width of the field in pixels. Text wider than the field is cut off on the left.
+		 * @param font - the bitmap font
+		 * @param fg - text colour (RGB565)
+		 * @param bg - background colour (RGB565): must be the colour of the image behind the field
+		 */
+		void draw_glyph_string(const char* s, int16_t x, int16_t y, int16_t field_w, const LcarsFont& font, uint16_t fg, uint16_t bg);
+
 		/**
 		 * @brief Counts the number of lines in a string (based on the number of newline characters)
 		 * @param s - The string to count lines in

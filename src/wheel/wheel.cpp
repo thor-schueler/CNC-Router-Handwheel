@@ -35,7 +35,7 @@ POSSIBILITY OF SUCH DAMAGE.
 #define PCF8575_SETTLE_MS 30    // time the PCF8575 inputs get to settle before they are read
 
 #define STACK_GPIO_WATCHER 2048
-#define STACK_DISPLAY_RUNNER 1560
+#define STACK_DISPLAY_RUNNER 1980
 #define STACK_WHEEL_RUNNER 2560
 #define STACK_EMS_RUNNER 1560
 
@@ -413,6 +413,7 @@ void Wheel::display_runner(void* args)
     float old_feed = -1;
     float old_x = -1, old_y = -1, old_z = -1;
     bool old_emergency = false;
+    
     for (;;) 
     { 
         if (xSemaphoreTake(_this->_display_mutex, portMAX_DELAY) == pdTRUE) 

@@ -395,21 +395,92 @@ void DISPLAY_Wheel::test()
 }
 
 /**
+ * @brief Formats a number with exactly three decimals ("-12.345", "0.100") using integer arithmetic only.
+ * @param v - the value. Clamped to +/-999999.999. A value that rounds to zero is written without a sign.
+ * @param out - the buffer to write the NUL terminated text to
+ * @param n - the size of the buffer. 16 bytes are enough for any value.
+ * @remarks snprintf("%.3f") is not used on purpose: the newlib float formatting needs well over 1 KB of stack,
+ * and the display task only has a few hundred bytes to spare (STACK_DISPLAY_RUNNER).
+ */
+static void format_fixed3(float v, char* out, size_t n)
+{
+    double d = fabs((double)v);
+    if(d > 999999.999) d = 999999.999;
+    uint32_t scaled = (uint32_t)(d * 1000.0 + 0.5);
+    bool neg = v < 0 && scaled != 0;
+    char tmp[12];                               // digits in reverse: up to 9 digits
+    int len = 0;
+    for(int i = 0; i < 3; i++) { tmp[len++] = '0' + (scaled % 10); scaled /= 10; }
+    tmp[len++] = '.';
+    do { tmp[len++] = '0' + (scaled % 10); scaled /= 10; } while(scaled > 0);
+    if(neg) tmp[len++] = '-';
+    size_t o = 0;
+    while(len > 0 && o + 1 < n) out[o++] = tmp[--len];
+    out[o] = 0;
+}
+
+/**
+ * @brief Draws a string with a bitmap font, right aligned in a field. See the declaration.
+ */
+void DISPLAY_Wheel::draw_glyph_string(const char* s, int16_t x, int16_t y, int16_t field_w, const LcarsFont& font, uint16_t fg, uint16_t bg)
+{
+    // total width of the text
+    int total = 0, n = 0;
+    for(const char* p = s; *p; p++)
+    {
+        for(uint8_t g = 0; g < font.count; g++)
+        {
+            if(font.glyphs[g].ch == *p) { total += font.glyphs[g].w + (n ? font.gap : 0); n++; break; }
+        }
+    }
+
+    size_t size = (size_t)field_w * font.h * 3;
+    uint8_t* buf = (uint8_t*)heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if(buf == nullptr) buf = (uint8_t*)heap_caps_malloc(size, MALLOC_CAP_8BIT);
+    if(buf == nullptr) return;
+
+    // same RGB565 -> 6 bit conversion as fill_rect
+    int fr = (((fg >> 11) & 0x1F) * 63 / 31) << 2, fgc = ((fg >> 5) & 0x3F) << 2, fb = ((fg & 0x1F) * 63 / 31) << 2;
+    int br = (((bg >> 11) & 0x1F) * 63 / 31) << 2, bgc = ((bg >> 5) & 0x3F) << 2, bb = ((bg & 0x1F) * 63 / 31) << 2;
+    for(size_t i = 0; i < (size_t)field_w * font.h; i++) { buf[i*3] = br; buf[i*3+1] = bgc; buf[i*3+2] = bb; }
+
+    int pos = field_w - total;                    // right aligned
+    bool first = true;
+    for(const char* p = s; *p; p++)
+    {
+        const LcarsGlyph* gl = nullptr;
+        for(uint8_t g = 0; g < font.count; g++) if(font.glyphs[g].ch == *p) { gl = &font.glyphs[g]; break; }
+        if(gl == nullptr) continue;
+        if(!first) pos += font.gap;
+        first = false;
+        for(uint8_t row = 0; row < font.h; row++)
+        {
+            for(uint8_t col = 0; col < gl->w; col++)
+            {
+                int px = pos + col;
+                if(px < 0 || px >= field_w) continue;
+                int a = gl->alpha[row * gl->w + col];
+                if(a == 0) continue;
+                uint8_t* d = &buf[((size_t)row * field_w + px) * 3];
+                d[0] = (br  + ((fr  - br)  * a + 127) / 255) & 0xFC;
+                d[1] = (bgc + ((fgc - bgc) * a + 127) / 255) & 0xFC;
+                d[2] = (bb  + ((fb  - bb)  * a + 127) / 255) & 0xFC;
+            }
+        }
+        pos += gl->w;
+    }
+    draw_image(buf, size, x, y, field_w, font.h);
+    heap_caps_free(buf);
+}
+
+/**
  * @brief Writes the currently selected Axis into the display
  * @param axis - The value for the axis to print
  */
 void DISPLAY_Wheel::write_axis(Axis axis)
 {
-    set_text_back_color(LCARS_CELL_BG);
-    set_text_color(LCARS_VALUE_TEXT);
-    set_text_size(4);
-    switch(axis)
-    {
-        case X: print_string("X", 155, 158); break;
-        case Y: print_string("Y", 155, 158); break;
-        case Z: print_string("Z", 155, 158); break;
-    }
-
+    const char c[2] = { (char)axis, 0 };
+    draw_glyph_string(c, 80, 158, 104, lcars_axis, LCARS_VALUE_TEXT, LCARS_CELL_BG);
 }
 
 /**
@@ -581,10 +652,9 @@ void DISPLAY_Wheel::write_emergency(bool has_emergency)
  */
 void DISPLAY_Wheel::write_feed(float feed)
 {
-    set_text_back_color(LCARS_CELL_BG);
-    set_text_color(LCARS_VALUE_TEXT);
-    set_text_size(3);
-    print_number_float(feed, 3, 90, 210, '.', 5, ' ');
+    char buf[16];
+    format_fixed3(feed, buf, sizeof buf);
+    draw_glyph_string(buf, 84, 207, 100, lcars_feed, LCARS_VALUE_TEXT, LCARS_CELL_BG);
 }
 
 /**
@@ -638,10 +708,9 @@ void DISPLAY_Wheel::write_status(const String &format, ...)
  */
 void DISPLAY_Wheel::write_x(float x)
 {
-    set_text_back_color(LCARS_CELL_BG);
-    set_text_color(LCARS_VALUE_TEXT);
-    set_text_size(2);
-    print_number_float(x, 3, 128, 65, '.', 7, ' ');
+    char buf[16];
+    format_fixed3(x, buf, sizeof buf);
+    draw_glyph_string(buf, 116, 50, 99, lcars_value, LCARS_VALUE_TEXT, LCARS_CELL_BG);
 }
 
 /**
@@ -650,10 +719,9 @@ void DISPLAY_Wheel::write_x(float x)
  */
 void DISPLAY_Wheel::write_y(float y)
 {
-    set_text_back_color(LCARS_CELL_BG);
-    set_text_color(LCARS_VALUE_TEXT);
-    set_text_size(2);
-    print_number_float(y, 3, 238, 65, '.', 7, ' ');
+    char buf[16];
+    format_fixed3(y, buf, sizeof buf);
+    draw_glyph_string(buf, 225, 50, 99, lcars_value, LCARS_VALUE_TEXT, LCARS_CELL_BG);
 }
 
 /**
@@ -662,10 +730,9 @@ void DISPLAY_Wheel::write_y(float y)
  */
 void DISPLAY_Wheel::write_z(float z)
 {
-    set_text_back_color(LCARS_CELL_BG);
-    set_text_color(LCARS_VALUE_TEXT);
-    set_text_size(2);
-    print_number_float(z, 3, 348, 65, '.', 7, ' ');
+    char buf[16];
+    format_fixed3(z, buf, sizeof buf);
+    draw_glyph_string(buf, 335, 50, 99, lcars_value, LCARS_VALUE_TEXT, LCARS_CELL_BG);
 }
 
 /**
