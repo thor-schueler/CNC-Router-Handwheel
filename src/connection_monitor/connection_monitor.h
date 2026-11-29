@@ -9,10 +9,14 @@
 #include "../wheel/wheel.h"
 
 
-#define MONITORING_PERIOD 1000
+#define MONITORING_PERIOD 1000   // connection state and display refresh
+#define RX_POLL_PERIOD 50        // how often the host link is read; the bridge sends about 3 status lines a second and the UART buffer holds 256 bytes
 
 /**
- * @brief Implements monitoring functionality for wifi, bluetooth and usb connections
+ * @brief Implements monitoring functionality for wifi, bluetooth and usb connections, and reads what the host sends.
+ * @details The monitor task is the only reader of the host link (HostLink::poll_rx): it polls every RX_POLL_PERIOD, 
+ * which hands complete lines to the Wheel, and once a second it works out and displays the connection state. A host
+ * counts as connected over USB for USB_HOLD_MS after the last byte it sent, whatever the byte was.
  * @details This is a singleton pattern implementation. Obtain the instance using ConnectionMonitor::get_instance()
  */
 class ConnectionMonitor
@@ -56,8 +60,7 @@ class ConnectionMonitor
         bool has_usb = false;
         bool has_wifi = false;
         bool has_bt = false;
-        bool seen_usb = false;          // true once any byte has arrived on the USB serial port
-        uint32_t last_usb_rx = 0;       // millis() of the last USB byte
+        bool upstream = false;          // last known state of Wheel::upstream_active(), to log changes
         
         TaskHandle_t monitor = NULL;
         

@@ -50,6 +50,9 @@ POSSIBILITY OF SUCH DAMAGE.
 #define JOG_CANCEL_WINDOW_MS 1000
 
 volatile bool Wheel::cancel_jog_on_change = false;
+volatile bool Wheel::accept_status = true;
+
+#define STATUS_FRESH_MS 1500    // the bridge sends at least every 400 ms; the position is the host's while one arrived this recently
 
 bool Wheel::_key_changed = false;
 static Wheel *_instance = nullptr;
@@ -249,7 +252,45 @@ Wheel::Wheel()
     StackWatch::add("wheelRunner", _wheelRunner, STACK_WHEEL_RUNNER);
     StackWatch::add("emsRunner", _emsChangeRunner, STACK_EMS_RUNNER);
 
+    HostLink::instance().set_line_handler(on_host_line, this);       // lines from the bridge, read by the connection monitor task
+
     Logger.Info("Startup done");
+}
+
+/**
+ * @brief Tells whether the displayed position currently comes from the host. See the declaration.
+ */
+bool Wheel::upstream_active() const
+{
+    uint32_t at = _upstream_at;
+    return accept_status && at != 0 && (millis() - at) < STATUS_FRESH_MS;
+}
+
+/**
+ * @brief Receives lines from the host. See the declaration.
+ */
+void Wheel::on_host_line(const char* line, HostLink::Transport from, void* ctx)
+{
+    (void)from;
+    Wheel* _this = static_cast<Wheel*>(ctx);
+    HostStatus st;
+    if(!parse_host_status(line, st)) return;            // PONG, ERR:..., anything else
+    if(!accept_status) return;
+
+    portENTER_CRITICAL(&_this->_pos_mux);
+    if(st.disconnected || !st.has_wpos)
+    {
+        // the bridge cannot tell where the machine is: count locally again, continuing from the last known position
+        _this->_upstream_at = 0;
+    }
+    else
+    {
+        _this->_x = st.wpos[0];
+        _this->_y = st.wpos[1];
+        _this->_z = st.wpos[2];
+        _this->_upstream_at = millis() | 1;             // never 0: 0 means "none"
+    }
+    portEXIT_CRITICAL(&_this->_pos_mux);
 }
 
 /**
@@ -331,9 +372,15 @@ void Wheel::extended_GPIO_watcher(void* args)
                             
                             _this->_command_state ^= (1 << i);
 
-                            if(Commands[i]._zero_x) _this->_x = 0;
-                            if(Commands[i]._zero_y) _this->_y = 0;  
-                            if(Commands[i]._zero_z) _this->_z = 0;
+                            // with status from the host the next status line shows the new zero; only count locally without it
+                            portENTER_CRITICAL(&_this->_pos_mux);
+                            if(!_this->upstream_active())
+                            {
+                                if(Commands[i]._zero_x) _this->_x = 0;
+                                if(Commands[i]._zero_y) _this->_y = 0;
+                                if(Commands[i]._zero_z) _this->_z = 0;
+                            }
+                            portEXIT_CRITICAL(&_this->_pos_mux);
 
                             // update display
                             if (xSemaphoreTake(_this->_display_mutex, portMAX_DELAY) == pdTRUE) 
@@ -413,7 +460,6 @@ void Wheel::display_runner(void* args)
     float old_feed = -1;
     float old_x = -1, old_y = -1, old_z = -1;
     bool old_emergency = false;
-    
     for (;;) 
     { 
         if (xSemaphoreTake(_this->_display_mutex, portMAX_DELAY) == pdTRUE) 
@@ -566,12 +612,18 @@ void Wheel::wheel_runner(void* args)
 
         // this section is executed for every wheel position change.
         // To tranlsate into the CNC command, we need to use feed and axis
-        switch(_this->_selected_axis)
+        // The displayed position is only ours to count when the host is not reporting it.
+        portENTER_CRITICAL(&_this->_pos_mux);
+        if(!_this->upstream_active())
         {
-            case Axis::X: _this->_x += _this->_selected_feed * st.dir; break;
-            case Axis::Y: _this->_y += _this->_selected_feed * st.dir; break;
-            case Axis::Z: _this->_z += _this->_selected_feed * st.dir; break;             
+            switch(_this->_selected_axis)
+            {
+                case Axis::X: _this->_x += _this->_selected_feed * st.dir; break;
+                case Axis::Y: _this->_y += _this->_selected_feed * st.dir; break;
+                case Axis::Z: _this->_z += _this->_selected_feed * st.dir; break;
+            }
         }
+        portEXIT_CRITICAL(&_this->_pos_mux);
         
         if(!_this->_has_emergency)
         {

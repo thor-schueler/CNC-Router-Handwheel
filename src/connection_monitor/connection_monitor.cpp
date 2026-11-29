@@ -7,9 +7,10 @@
 #include <HardwareSerial.h>
 #include "connection_monitor.h"
 #include "../logging/SerialLogger.h"
+#include "../host_link/host_link.h"
 #include "../status/stack_watch.h"
 
-#define MONITOR_STACK 1024
+#define MONITOR_STACK 3072 // the line handler runs on this task (parsing, a log line on a state change)
 #define USB_HOLD_MS 5000 // how long the host counts as connected after its last byte
 
 ConnectionMonitor* ConnectionMonitor::instance = nullptr;
@@ -47,19 +48,24 @@ void ConnectionMonitor::runner(void* args)
 {
     ConnectionMonitor* _this = (ConnectionMonitor*)args;
     vTaskDelay(pdMS_TO_TICKS(100));
+    uint32_t last_check = 0;
     while(true)
     {
-        _this->has_wifi = WiFi.status() == WL_CONNECTED;
-        // The firmware never parses what the host sends, so everything that arrives is drained: leaving bytes in 
-        // the RX buffer would keep has_usb true for ever and, once the buffer is full, drop the newest bytes. 
-        // A host counts as present for USB_HOLD_MS after the last byte it sent (handshake or anything else).
-        if(Serial.available() > 0)
+        // Read the host every pass. This drains the UART and Bluetooth buffers (so a stalled reader can neither 
+        // keep has_usb true for ever nor make the buffer drop the newest bytes) and hands the status lines to the Wheel.
+        HostLink::instance().poll_rx();
+
+        if(millis() - last_check < MONITORING_PERIOD)
         {
-            while(Serial.available() > 0) Serial.read();
-            _this->last_usb_rx = millis();
-            _this->seen_usb = true;
+            vTaskDelay(pdMS_TO_TICKS(RX_POLL_PERIOD));
+            continue;
         }
-        _this->has_usb = _this->seen_usb && (millis() - _this->last_usb_rx) < USB_HOLD_MS;
+        last_check = millis();
+
+        _this->has_wifi = WiFi.status() == WL_CONNECTED;
+        // A host counts as present for USB_HOLD_MS after the last byte it sent (status, PONG, handshake or anything else).
+        uint32_t usb_rx = HostLink::instance().last_rx_ms(HostLink::Transport::Usb);
+        _this->has_usb = usb_rx != 0 && (millis() - usb_rx) < USB_HOLD_MS;
         if(_this->bt != nullptr && _this->bt->hasClient())
         {
             _this->has_bt = true;
@@ -72,8 +78,15 @@ void ConnectionMonitor::runner(void* args)
         if(_this->_wheel != nullptr)
         {
             _this->_wheel->write_connection_status(_this->has_usb, _this->has_wifi, _this->has_bt);
+
+            bool up = _this->_wheel->upstream_active();
+            if(up != _this->upstream)
+            {
+                _this->upstream = up;
+                Logger.Info(up ? F("Position now follows the status from the host") : F("No status from the host: counting detents locally"));
+            }
         }
-        vTaskDelay(pdMS_TO_TICKS(MONITORING_PERIOD));
+        vTaskDelay(pdMS_TO_TICKS(RX_POLL_PERIOD));
     }
     vTaskDelete(NULL);
     _this->monitor=nullptr;

@@ -127,6 +127,12 @@ class Config
     bool cancel_jog_on_change = false;
 
     /**
+     * @brief Whether the position on the display follows the status lines the bridge sends. On by default. With it off 
+     * (or when no status arrives) the wheel counts the detents itself. Mirrored into Wheel::accept_status.
+     */
+    bool accept_status = true;
+
+    /**
      * @brief Whether log lines are kept off the host link (USB and Bluetooth). Off by default. Apply with 
      * HostLink::instance().set_suppress_logs(suppress_logging); the config page does so on save.
      */
