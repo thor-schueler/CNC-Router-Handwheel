@@ -457,3 +457,49 @@ size_t HostLink::send_log(Level level, const char* format, ...)
     return len;
 }
 #pragma endregion
+
+
+#pragma region Reading from the host
+/**
+ * @brief Reads everything that has arrived and hands the complete lines to the handler. See the declaration.
+ */
+void HostLink::poll_rx()
+{
+    for(int t = 0; t < 2; t++)
+    {
+        Stream* s = nullptr;
+        if(t == (int)Transport::Usb) s = &Serial;
+        else if(_bt != nullptr && _bt->hasClient()) s = _bt;
+        if(s == nullptr) continue;
+
+        size_t budget = kRxPerPoll;
+        while(budget > 0 && s->available() > 0)
+        {
+            int ch = s->read();
+            if(ch < 0) break;
+            budget--;
+            _rx_last[t] = millis();
+            if(ch == '\n' || ch == '\r')
+            {
+                if(_rx_len[t] > 0 && !_rx_skip[t])
+                {
+                    _rx_buf[t][_rx_len[t]] = 0;
+                    if(_handler != nullptr) _handler(_rx_buf[t], (Transport)t, _handler_ctx);
+                }
+                _rx_len[t] = 0;
+                _rx_skip[t] = false;
+                continue;
+            }
+            if(_rx_skip[t] || ch < 0x20 || ch > 0x7e) continue;      // rest of an overlong line, or a control/non-ASCII byte
+            if(_rx_len[t] >= kRxLineMax - 1)
+            {
+                _rx_overflows++;
+                _rx_skip[t] = true;
+                _rx_len[t] = 0;
+                continue;
+            }
+            _rx_buf[t][_rx_len[t]++] = (char)ch;
+        }
+    }
+}
+#pragma endregion

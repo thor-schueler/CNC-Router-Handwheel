@@ -27,10 +27,29 @@
  * logs (nothing is sent over Bluetooth for a second after a write took longer than 50 ms), never a jog. Call 
  * service() regularly (loop()) so a client that connects while nothing is being logged still gets its history.
  * Lines end with '\n'; the bridge trims '\r' anyway and Grbl accepts both. Not callable from an interrupt service routine.
+ *
+ * The other direction (host to handwheel: the bridge's status lines, PONG, ERR) is read by poll_rx(). One task
+ * must call it every few tens of milliseconds (the ConnectionMonitor does), so the UART buffer never overflows and a
+ * line reaches the handler within one poll period. poll_rx() is the only reader of the serial port and of the Bluetooth
+ * client; nothing else may read them.
  */
 class HostLink
 {
     public:
+        /**
+         * @brief The transport a line arrived on.
+         */
+        enum class Transport : uint8_t { Usb = 0, Bluetooth = 1 };
+
+        /**
+         * @brief Receives one complete line from the host. Called from the task that calls poll_rx(), without any
+         * HostLink lock held, so it may write to the host. Keep it short: it delays the next poll.
+         * @param line - the line, NUL terminated, without line ending, printable ASCII only.
+         * @param from - the transport the line arrived on.
+         * @param ctx - the pointer given to set_line_handler().
+         */
+        typedef void (*LineHandler)(const char* line, Transport from, void* ctx);
+
         /**
          * @brief The kind of line, which decides how hard the link tries to deliver it.
          */
@@ -157,6 +176,36 @@ class HostLink
          * @return true if anything was written.
          */
         bool write_realtime(const char* bytes, size_t len);
+        #pragma endregion
+
+        #pragma region Reading from the host
+        /**
+         * @brief Sets the function that receives complete lines from the host.
+         * @param handler - the function, nullptr to discard incoming lines (they are still read, so the buffers drain).
+         * @param ctx - passed to the handler as is.
+         */
+        void set_line_handler(LineHandler handler, void* ctx) { _handler_ctx = ctx; _handler = handler; }
+
+        /**
+         * @brief Reads everything that has arrived on the USB serial port and from a connected Bluetooth client, splits it
+         * into lines and hands each complete line to the handler. Control characters are dropped; a line longer than
+         * kRxLineMax is discarded as a whole (counted in rx_overflows()). Reads at most kRxPerPoll bytes per transport 
+         * per call, so a flood cannot hold the calling task. Call from one task only.
+         */
+        void poll_rx();
+
+        /**
+         * @brief Gets the time of the last byte received on a transport.
+         * @param t - the transport.
+         * @return uint32_t - millis() of the last byte, 0 if none has arrived since boot.
+         */
+        uint32_t last_rx_ms(Transport t) const { return _rx_last[(int)t]; }
+
+        /**
+         * @brief Gets the number of incoming lines discarded because they were longer than kRxLineMax.
+         * @return uint32_t - the count.
+         */
+        uint32_t rx_overflows() const { return _rx_overflows; }
         #pragma endregion
 
         /**
@@ -303,6 +352,8 @@ class HostLink
         static const size_t   kLogSlots = 64;           // lines in the log history ring
         static const size_t   kLogSlotBytes = 256;      // bytes per line in the ring, including the terminating NUL
         static const size_t   kFlushPerWrite = 4;       // history lines sent to Bluetooth after each log write
+        static const size_t   kRxLineMax = 160;         // longest line accepted from the host, including the NUL
+        static const size_t   kRxPerPoll = 512;         // most bytes read per transport in one poll_rx()
         static const size_t   kFlushPerService = 8;     // history lines sent to Bluetooth per lock hold in service()
 
         /**
@@ -326,6 +377,13 @@ class HostLink
         volatile uint32_t _dropped_bt_logs = 0;         // log lines lost to ring wrap-around, status lines skipped for a slow client
         LogSlot* _ring = nullptr;                       // the log history ring, nullptr if there was no memory for it
         uint32_t _head_seq = 0;                         // number of log lines ever stored; line n sits in slot (n-1) % kLogSlots
+        LineHandler _handler = nullptr;                 // receives the lines read by poll_rx()
+        void* _handler_ctx = nullptr;
+        char _rx_buf[2][kRxLineMax];                    // the line being assembled, per transport
+        size_t _rx_len[2] = {0, 0};
+        bool _rx_skip[2] = {false, false};              // true while the rest of an overlong line is discarded
+        volatile uint32_t _rx_last[2] = {0, 0};         // millis() of the last byte per transport
+        volatile uint32_t _rx_overflows = 0;
         uint32_t _bt_sent = 0;                          // number of the last log line delivered to Bluetooth
 };
 

@@ -11,6 +11,8 @@
 #include "PCF8575.h"
 #include "../battery_gauge/battery_status.h"
 #include "../display/display_wheel.h"
+#include "../host_link/host_link.h"
+#include "../host_link/host_status.h"
 
 #define PCF8575_ADDRESS 0x20
 #define PCF8575_INT_PIN 4
@@ -105,6 +107,30 @@ class Wheel
          * path: it merges opposite jogs and bounds what is in flight by itself.
          */
         static volatile bool cancel_jog_on_change;
+
+        /**
+         * @brief When true, the position shown for X, Y and Z comes from the bridge's status lines as long as they
+         * keep arriving (see upstream_active()); the detents counted locally are then not added. When false, or when
+         * no status arrives, the wheel counts the detents itself. Set from the configuration (Config::accept_status).
+         */
+        static volatile bool accept_status;
+
+        /**
+         * @brief Tells whether the displayed position currently comes from the host: accept_status is on and a status
+         * line with a work position arrived within the last STATUS_FRESH_MS. While true, jogs and zero commands
+         * leave the displayed position alone; the next status line shows what the machine really did.
+         * @return true if the host controls the displayed position.
+         */
+        bool upstream_active() const;
+
+        /**
+         * @brief Receives lines from the host (registered with HostLink::set_line_handler). Status lines update the 
+         * position when accept_status is on; everything else (PONG, ERR, anything unknown) is ignored.
+         * @param line - the line without line ending.
+         * @param from - the transport it arrived on.
+         * @param ctx - the Wheel instance.
+         */
+        static void on_host_line(const char* line, HostLink::Transport from, void* ctx);
         
 
         /**
@@ -245,6 +271,8 @@ class Wheel
 
         SemaphoreHandle_t _display_mutex;
         
+        volatile uint32_t _upstream_at = 0;     // millis() of the last status that set the position, 0 = none or invalidated
+        portMUX_TYPE _pos_mux = portMUX_INITIALIZER_UNLOCKED;       // guards _x/_y/_z against the host line handler and the wheel task
         float _x = 0.0;
         float _y = 0.0;
         float _z = 0.0;

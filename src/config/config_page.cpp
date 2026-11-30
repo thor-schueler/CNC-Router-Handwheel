@@ -15,6 +15,7 @@ const char *PARAM_INPUT_hostname = "HOSTNAME";
 const char *PARAM_INPUT_enable_wifi = "ENABLE_WIFI";
 const char *PARAM_INPUT_enable_bt = "ENABLE_BT";
 const char *PARAM_INPUT_cancel_jog = "CANCEL_JOG";
+const char *PARAM_INPUT_accept_status = "ACCEPT_STATUS";
 const char *PARAM_INPUT_suppress_logging = "SUPPRESS_LOGGING";
 const char *PARAM_INPUT_suppress_status = "SUPPRESS_STATUS";
 
@@ -126,6 +127,7 @@ void Config::Print()
   Logger.Info_f(F("Bluetooth Device Name: %s"), this->bt_device_name.c_str());
   Logger.Info_f(F("Serial Baud Rate: %u"), baud_rate);
   Logger.Info_f(F("Cancel jog on direction change: %s"), this->cancel_jog_on_change ? F("Yes") : F("No"));
+  Logger.Info_f(F("Accept status from host: %s"), this->accept_status ? F("Yes") : F("No"));
   Logger.Info_f(F("Suppress logging: %s"), this->suppress_logging ? F("Yes") : F("No"));
   Logger.Info_f(F("Suppress status: %s"), this->suppress_status ? F("Yes") : F("No"));
   Logger.Info(F("Configured Commands:"));
@@ -185,6 +187,8 @@ void Config::StartAP()
     this->enable_bt = request->hasParam(PARAM_INPUT_enable_bt, true);
     this->cancel_jog_on_change = request->hasParam(PARAM_INPUT_cancel_jog, true);
     Wheel::cancel_jog_on_change = this->cancel_jog_on_change;     // takes effect at once, no restart needed
+    this->accept_status = request->hasParam(PARAM_INPUT_accept_status, true);
+    Wheel::accept_status = this->accept_status;                     // takes effect at once
     this->suppress_logging = request->hasParam(PARAM_INPUT_suppress_logging, true);
     this->suppress_status = request->hasParam(PARAM_INPUT_suppress_status, true);
     HostLink::instance().set_suppress_logs(this->suppress_logging);       // also at once
@@ -289,6 +293,7 @@ String Config::processor(const String &var)
   if (var == "ENABLE_WIFI") return this->enable_wifi ? F("checked") : F("");
   if (var == "ENABLE_BT") return this->enable_bt ? F("checked") : F("");
   if (var == "CANCEL_JOG") return this->cancel_jog_on_change ? F("checked") : F("");
+  if (var == "ACCEPT_STATUS") return this->accept_status ? F("checked") : F("");
   if (var == "SUPPRESS_LOGGING") return this->suppress_logging ? F("checked") : F("");
   if (var == "SUPPRESS_STATUS") return this->suppress_status ? F("checked") : F("");
   if (std::regex_match(var.c_str(), match, pattern))
@@ -372,6 +377,8 @@ void Config::read_values_from_eeprom(bool print)
     this->baud_rate = d["speed"];
     this->cancel_jog_on_change = d["cancel_jog"] | false;     // absent in configurations saved by older firmware
     Wheel::cancel_jog_on_change = this->cancel_jog_on_change;
+    this->accept_status = d["accept_status"] | true;          // absent in configurations saved by older firmware
+    Wheel::accept_status = this->accept_status;
     this->suppress_logging = d["suppress_logging"] | false;   // absent in configurations saved by older firmware
     this->suppress_status = d["suppress_status"] | false;
     int idx=0;
@@ -442,6 +449,7 @@ void Config::write_values_to_eeprom()
   config["pwd"] = this->password;
   config["speed"] = this->baud_rate;
   config["cancel_jog"] = this->cancel_jog_on_change;
+  config["accept_status"] = this->accept_status;
   config["suppress_logging"] = this->suppress_logging;
   config["suppress_status"] = this->suppress_status;
   JsonArray commands = config["commands"].to<JsonArray>();

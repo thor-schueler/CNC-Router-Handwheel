@@ -217,6 +217,8 @@ const char index_html[] PROGMEM = R"rawliteral(
           <div class="field"><label for="BAUDRATE">Serial Connection Baudrate:</label><input type="number" maxlength="16" size="16" id="BAUDRATE" name="BAUDRATE" value="%BAUDRATE%"></div>
           <div class="check"><input type="checkbox" id="CANCEL_JOG" name="CANCEL_JOG" %CANCEL_JOG%><label for="CANCEL_JOG">Cancel the jog (0x85) when the wheel changes direction or axis</label></div>
           <div class="hint">Useful when the wheel is connected straight to the controller (for example Candle). Leave it off when the bridge is in between: it already merges opposite jogs.</div>
+          <div class="check"><input type="checkbox" id="ACCEPT_STATUS" name="ACCEPT_STATUS" %ACCEPT_STATUS%><label for="ACCEPT_STATUS">Take the X, Y and Z position from the status the host sends</label></div>
+          <div class="hint">With the bridge in between, the display then shows where the machine really is, and the wheel does not count detents itself while status keeps arriving. Without status, or with this off, the wheel counts detents locally. Needs the bridge setting status.format = grbl.</div>
           <div class="check"><input type="checkbox" id="SUPPRESS_LOGGING" name="SUPPRESS_LOGGING" %SUPPRESS_LOGGING%><label for="SUPPRESS_LOGGING">Do not send log lines to the host (USB and Bluetooth)</label></div>
           <div class="check"><input type="checkbox" id="SUPPRESS_STATUS" name="SUPPRESS_STATUS" %SUPPRESS_STATUS%><label for="SUPPRESS_STATUS">Do not send the status report ((MSG, [HW:...])) to the host</label></div>
         </div>
