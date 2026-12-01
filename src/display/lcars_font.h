@@ -40,4 +40,7 @@ extern const LcarsFont lcars_axis;
 /** Printable ASCII (32 to 126), 9 pixels high with a 7 pixel cap height, proportional. For the battery text and the message bars. */
 extern const LcarsFont lcars_small;
 
+/** The digits 0-9, the decimal point and the minus sign for the machine position, as high as the axis labels of the background. The digits all have the same width. */
+extern const LcarsFont lcars_mpos;
+
 #endif // _LCARS_FONT_H_

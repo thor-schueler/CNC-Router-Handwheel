@@ -778,6 +778,23 @@ void DISPLAY_Wheel::write_z(float z)
 }
 
 /**
+ * @brief Writes the machine position under the X, Y and Z labels. The text starts at the left edge of the label,
+ * just below it, and has the colour of the label. An empty string clears a field.
+ */
+void DISPLAY_Wheel::write_machine_position(const float* mpos)
+{
+    static const int16_t kX[3] = { 124, 234, 344 };         // left edge of the X, Y and Z labels of the background
+    const int16_t kY = 25;                                  // just below the labels (they end at y = 21)
+    const int16_t kW = 70;                                  // up to the right edge of the cell
+    for(int i = 0; i < 3; i++)
+    {
+        char buf[16] = "";
+        if(mpos != nullptr) format_fixed3(mpos[i], buf, sizeof buf);
+        draw_glyph_string(buf, kX[i], kY, kW, lcars_mpos, LCARS_LABEL_TEXT, LCARS_CELL_BG, false);
+    }
+}
+
+/**
  * @brief Counts the number of lines in a string (based on the number of newline characters)
  * @param s - The string to count lines in
  * @return The number of lines in the string

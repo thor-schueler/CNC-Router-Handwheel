@@ -22,6 +22,7 @@ constexpr uint16_t LCARS_ORANGE     = lcars_rgb565(252, 112, 0);   // bars and s
 constexpr uint16_t LCARS_CELL_BG    = lcars_rgb565(24, 32, 40);    // dark value cells (X, Y, Z, axis, feed, battery estimate)
 constexpr uint16_t LCARS_PANEL_BG   = lcars_rgb565(32, 48, 56);    // the big terminal and splash panel
 constexpr uint16_t LCARS_VALUE_TEXT = lcars_rgb565(0, 252, 64);    // borg green: values and terminal text
+constexpr uint16_t LCARS_LABEL_TEXT = lcars_rgb565(252, 204, 152); // the axis labels of the background (X, Y, Z): also the machine position
 constexpr uint16_t LCARS_ARROW_IDLE = lcars_rgb565(72, 88, 96);    // direction arrow of an axis that is not selected
 
 typedef enum { X=88, Y=89, Z=90, NA=255 } Axis;
@@ -154,6 +155,12 @@ class DISPLAY_Wheel:public DISPLAY_SPI
 		 * @param ... Argument list for the token replacement in the format string.
 		 */
 		void write_status(const String &format, ...);
+
+		/**
+		 * @brief Writes the machine position under the X, Y and Z labels, above the work position. 
+		 * @param mpos - the machine position x, y, z, or nullptr to clear the three fields (no status from the host)
+		 */
+		void write_machine_position(const float* mpos);
 
 		/**
 		 * @brief Writes the current x position to the display
