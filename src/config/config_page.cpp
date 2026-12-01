@@ -3,6 +3,7 @@
 #include <EEPROM.h>
 #include <regex>
 #include "config_page.h"
+#include "pwa_assets.h"
 #include "../logging/SerialLogger.h"
 
 const char *assid = ACCESS_POINT_NAME;
@@ -228,6 +229,26 @@ void Config::StartAP()
   this->server.on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest *request){
     request->send(200, "image/x-icon", favicon_ico, favicon_ico_len);
   });
+  // Files that make the page installable as an app. They are served as raw bytes, without the template processor.
+  // The reverse proxy in front of the wheel terminates HTTPS; everything else lives here, on the wheel.
+  struct PwaFile { const char* path; const char* type; const uint8_t* data; size_t len; bool no_cache; };
+  static const PwaFile pwa_files[] = {
+    { "/sw.js",                    "text/javascript",           pwa_sw_js,        pwa_sw_js_len,        true  },
+    { "/offline.html",             "text/html",                 pwa_offline_html, pwa_offline_html_len, false },
+    { "/manifest.webmanifest",     "application/manifest+json", pwa_manifest,     pwa_manifest_len,     true  },
+    { "/icons/icon-192x192.png",   "image/png",                 pwa_icon_192,     pwa_icon_192_len,     false },
+    { "/icons/icon-512x512.png",   "image/png",                 pwa_icon_512,     pwa_icon_512_len,     false },
+    { "/icons/apple-touch-icon.png","image/png",                pwa_icon_apple,   pwa_icon_apple_len,   false },
+    { "/icons/favicon.svg",        "image/svg+xml",             pwa_favicon_svg,  pwa_favicon_svg_len,  false },
+  };
+  for (const PwaFile& f : pwa_files) {
+    this->server.on(f.path, HTTP_GET, [&f](AsyncWebServerRequest *request){
+      AsyncWebServerResponse *response = request->beginResponse_P(200, f.type, f.data, f.len);
+      // sw.js and the manifest must always be revalidated so that updates are noticed.
+      response->addHeader("Cache-Control", f.no_cache ? "no-cache" : "public, max-age=86400");
+      request->send(response);
+    });
+  }
   server.begin();
 }
 
