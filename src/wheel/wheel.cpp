@@ -23,6 +23,7 @@ POSSIBILITY OF SUCH DAMAGE.
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include <string.h>
 #include "wheel.h"
 #include "../logging/SerialLogger.h"
 #include "../status/stack_watch.h"
@@ -282,9 +283,12 @@ void Wheel::on_host_line(const char* line, HostLink::Transport from, void* ctx)
     {
         // the bridge cannot tell where the machine is: count locally again, continuing from the last known position
         _this->_upstream_at = 0;
+        _this->_has_mpos = false;
     }
     else
     {
+        _this->_has_mpos = st.has_mpos;
+        if(st.has_mpos) memcpy(_this->_mpos, st.mpos, sizeof _this->_mpos);
         _this->_x = st.wpos[0];
         _this->_y = st.wpos[1];
         _this->_z = st.wpos[2];
@@ -459,6 +463,8 @@ void Wheel::display_runner(void* args)
     Axis old_axis = Axis::NA;
     float old_feed = -1;
     float old_x = -1, old_y = -1, old_z = -1;
+    float old_mpos[3] = {0, 0, 0};
+    bool old_show_mpos = false;
     bool old_emergency = false;
     for (;;) 
     { 
@@ -476,25 +482,40 @@ void Wheel::display_runner(void* args)
             if(_this->_y != old_y) { _this->_display->write_y(_this->_y); old_y = _this->_y; }
             if(_this->_z != old_z) { _this->_display->write_z(_this->_z); old_z = _this->_z; }
 
+            // Machine position: only while the host status is fresh and carries it; cleared otherwise.
+            float mpos[3];
+            bool show_mpos;
+            portENTER_CRITICAL(&_this->_pos_mux);
+            show_mpos = _this->_has_mpos;
+            memcpy(mpos, _this->_mpos, sizeof mpos);
+            portEXIT_CRITICAL(&_this->_pos_mux);
+            show_mpos = show_mpos && _this->upstream_active();
+            if(show_mpos != old_show_mpos || (show_mpos && memcmp(mpos, old_mpos, sizeof mpos) != 0))
+            {
+                _this->_display->write_machine_position(show_mpos ? mpos : nullptr);
+                old_show_mpos = show_mpos;
+                if(show_mpos) memcpy(old_mpos, mpos, sizeof old_mpos);
+            }
+
             if(_this->_direction != old_direction)
             {  
                 if(_this->_direction == 1)
                 {
-                    _this->_display->draw_arrow(185, 14, Direction::RIGHT, 3, _this->_selected_axis == Axis::X ? cf : cn, cback);
-                    _this->_display->draw_arrow(305, 14, Direction::DOWN, 3, _this->_selected_axis == Axis::Y ? cb : cn, cback);
-                    _this->_display->draw_arrow(415, 14, Direction::UP, 3, _this->_selected_axis == Axis::Z ? cf : cn, cback);
+                    _this->_display->draw_arrow(190, 14, Direction::RIGHT, 3, _this->_selected_axis == Axis::X ? cf : cn, cback);
+                    _this->_display->draw_arrow(310, 14, Direction::DOWN, 3, _this->_selected_axis == Axis::Y ? cb : cn, cback);
+                    _this->_display->draw_arrow(420, 14, Direction::UP, 3, _this->_selected_axis == Axis::Z ? cf : cn, cback);
                 }
                 else if(_this->_direction == -1)
                 {
-                    _this->_display->draw_arrow(185, 14, Direction::LEFT, 3, _this->_selected_axis == Axis::X ? cb : cn, cback);
-                    _this->_display->draw_arrow(305, 14, Direction::UP, 3, _this->_selected_axis == Axis::Y ? cf : cn, cback);
-                    _this->_display->draw_arrow(415, 14, Direction::DOWN, 3, _this->_selected_axis == Axis::Z ? cb : cn, cback);
+                    _this->_display->draw_arrow(190, 14, Direction::LEFT, 3, _this->_selected_axis == Axis::X ? cb : cn, cback);
+                    _this->_display->draw_arrow(310, 14, Direction::UP, 3, _this->_selected_axis == Axis::Y ? cf : cn, cback);
+                    _this->_display->draw_arrow(420, 14, Direction::DOWN, 3, _this->_selected_axis == Axis::Z ? cb : cn, cback);
                 }
                 else
                 {
-                    _this->_display->draw_arrow(185, 14, Direction::LEFT, 3, cn, cback);
-                    _this->_display->draw_arrow(305, 14, Direction::UP, 3, cn, cback);
-                    _this->_display->draw_arrow(415, 14, Direction::UP, 3, cn, cback);
+                    _this->_display->draw_arrow(190, 14, Direction::LEFT, 3, cn, cback);
+                    _this->_display->draw_arrow(310, 14, Direction::UP, 3, cn, cback);
+                    _this->_display->draw_arrow(420, 14, Direction::UP, 3, cn, cback);
                 }
                 old_direction = _this->_direction;
             }

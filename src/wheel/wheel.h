@@ -276,6 +276,8 @@ class Wheel
         float _x = 0.0;
         float _y = 0.0;
         float _z = 0.0;
+        float _mpos[3] = {0.0, 0.0, 0.0};       // machine position from the last host status, guarded by _pos_mux
+        bool _has_mpos = false;                 // _mpos is valid; cleared when the host status goes away
         float _selected_feed = Feed::NANO;
         bool _has_emergency = false;
         uint16_t _button_state = 0xff;
