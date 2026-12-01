@@ -1,5 +1,5 @@
 /**
- * @brief HTML web page to configure the WiFi of the robot.
+ * @brief HTML web page to configure the handwheel.
  * 
  */
 const char index_html[] PROGMEM = R"rawliteral(
@@ -11,6 +11,9 @@ const char index_html[] PROGMEM = R"rawliteral(
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#202021">
   <meta name="author" content="Thor Schueler">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <style>
     /* Colours follow the CNCjs dark theme (theme.styl, data-color-mode dark).
        Keep percent signs out of this page: the template processor reads them as placeholders. */
@@ -90,7 +93,7 @@ const char index_html[] PROGMEM = R"rawliteral(
           <div class="check"><input type="checkbox" id="ENABLE_WIFI" name="ENABLE_WIFI" %ENABLE_WIFI%><label for="ENABLE_WIFI">Enable WIFI</label></div>
           <div class="field"><label for="HOSTNAME">Host Name:</label><input maxlength="32" size="32" type="text" id="HOSTNAME" name="HOSTNAME" value="%HOSTNAME%"></div>
           <div class="field"><label for="SSID">Wlan Name (SSID):</label><input maxlength="32" size="32" type="text" id="SSID" name="SSID" value="%SSID%"></div>
-          <div class="field"><label for="psw">Password:</label><input type="password" id="psw" maxlength="32" size="32" name="psw" value="%PWD%"></div>
+          <div class="field"><label for="psw">Password:</label><input type="password" id="psw" maxlength="32" size="32" name="psw" autocomplete="current-password" value="%PWD%"></div>
           <div class="check"><input type="checkbox" id="ENABLE_BT" name="ENABLE_BT" %ENABLE_BT%><label for="ENABLE_BT">Enable Bluetooth</label></div>
           <div class="field"><label for="BT_DEVICE_NAME">Bluetooth Device Name:</label><input maxlength="32" size="32" type="text" id="BT_DEVICE_NAME" name="BT_DEVICE_NAME" value="%BT_DEVICE_NAME%"></div>
         </div>
@@ -231,6 +234,9 @@ const char index_html[] PROGMEM = R"rawliteral(
   <footer>
     <p>copyright 2018-2026 - theRealThor.</p>
   </footer>
+  <script>
+    if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js'); }
+  </script>
 </body>
 </html>)rawliteral";
 

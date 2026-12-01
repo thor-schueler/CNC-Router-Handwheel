@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Handwheel is offline</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#202021">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; background: #1e1e1e; color: #e4e4e4;
+      font: 14px/1.5 "Helvetica Neue", Helvetica, Arial, sans-serif; }
+    body { display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .card { max-width: 420px; text-align: center; background: #252526; border: 1px solid #3c3c3c;
+      border-radius: 4px; padding: 28px 24px; }
+    img { width: 72px; height: 72px; margin-bottom: 12px; }
+    h1 { margin: 0 0 8px; font-size: 20px; font-weight: 500; }
+    p { margin: 0 0 12px; color: #bdbdbd; }
+    button { font: inherit; color: #e4e4e4; padding: 6px 16px; border: 1px solid #4a4a4a; border-radius: 3px;
+      background: linear-gradient(#3a3a3a, #2f2f2f); cursor: pointer; }
+    button:hover { background: linear-gradient(#444, #383838); }
+    #state { font-size: 12px; color: #9a9a9a; margin-top: 12px; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img src="icons/icon-192x192.png" alt="">
+    <h1>The handwheel is offline</h1>
+    <p>Make sure the handwheel is switched on and connected to Wi-Fi. This page reloads by itself when it answers again.</p>
+    <button id="retry" type="button">Try again</button>
+    <div id="state" aria-live="polite"></div>
+  </div>
+  <script>
+    // Probes the page this offline screen stands in for. The service worker only intercepts page navigations,
+    // so these fetches go to the network. One probe at a time, each with a timeout.
+    var PROBE_EVERY_MS = 5000, PROBE_TIMEOUT_MS = 4000;
+    var busy = false, state = document.getElementById('state');
+
+    function probe() {
+      if (busy || document.hidden) { return; }
+      busy = true;
+      var controller = new AbortController();
+      var timer = setTimeout(function () { controller.abort(); }, PROBE_TIMEOUT_MS);
+      state.textContent = 'Checking...';
+      fetch(location.href, { cache: 'no-store', signal: controller.signal })
+        .then(function (res) {
+          // 502, 503 and 504 come from Caddy when the wheel is unreachable; anything else means it answered
+          if (res.status === 502 || res.status === 503 || res.status === 504) { state.textContent = 'Still offline.'; return; }
+          location.reload();
+        })
+        .catch(function () { state.textContent = 'Still offline.'; })
+        .then(function () { clearTimeout(timer); busy = false; });
+    }
+
+    document.getElementById('retry').addEventListener('click', probe);
+    setInterval(probe, PROBE_EVERY_MS);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { probe(); } });
+  </script>
+</body>
+</html>

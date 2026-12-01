@@ -3,7 +3,10 @@
 #include <EEPROM.h>
 #include <regex>
 #include "config_page.h"
+#include "pwa_assets.h"
 #include "../logging/SerialLogger.h"
+
+#define STA_JOIN_ATTEMPTS 2     // tries (about 10 seconds each) to join the stored WiFi before falling back to the access point
 
 const char *assid = ACCESS_POINT_NAME;
 const char *asecret = ACCESS_POINT_PWD;
@@ -137,22 +140,55 @@ void Config::Print()
 }
 
 /**
- * @brief Starts an access point at the ESP. 
- * Starts a webserver at 192.168.1.4
- * Hosts a website at root (/) to configure the local WiFi.
- * Writes the password to the EEPROM of the ESP
- * Connects to the WiFi, when it is possible with the credentials from the EEPROM. 
+ * @brief Brings up the configuration mode: the web server with the configuration page, reachable either through the 
+ * configured WiFi (station mode) or, when that is not possible, through an access point of the wheel.
+ * With WiFi credentials stored the wheel joins that network as a plain station and serves the page there. When the 
+ * credentials are stale (the join fails) or there are none, it falls back to an access point only (no station), so that 
+ * new WiFi information can be entered. The access point and the station are never on at the same time: the combination
+ * shares one radio and made the page and the host connection noticeably slower.
  * 
+ * @return true if the page is served through the configured WiFi
+ * @return false if the access point is serving the page
+ */
+bool Config::StartConfigMode()
+{
+  if(!this->has_config) this->get_config();
+
+  if(!this->ssid.isEmpty())
+  {
+    Logger.Info_f(F("Configuration mode: joining WiFi %s as a station..."), this->ssid.c_str());
+    WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);                         // modem sleep adds latency to every request
+    for(int attempt = 0; attempt < STA_JOIN_ATTEMPTS && !WiFi.isConnected(); attempt++) this->Connect_Wifi();
+    if(WiFi.isConnected())
+    {
+      this->StartServer();
+      Logger.Info_f(F("Configuration page at http://%s/"), WiFi.localIP().toString().c_str());
+      return true;
+    }
+    Logger.Error_f(F("Could not join WiFi %s. Falling back to the access point."), this->ssid.c_str());
+    WiFi.disconnect(true, false);                 // drop the station completely, keep the stored credentials
+  }
+  else
+  {
+    Logger.Info(F("Configuration mode: no WiFi credentials stored. Starting the access point."));
+  }
+  this->StartAP();
+  return false;
+}
+
+/**
+ * @brief Starts the access point at the ESP, access point only (no station), and the configuration web server on it.
+ * Hosts a website at root (/) to configure the local WiFi. Writes the configuration to the EEPROM of the ESP.
+ * The wheel does not connect to any WiFi while the access point is on; after the new WiFi information is saved, restart 
+ * the wheel to join it.
  */
 void Config::StartAP()
 {
-  //
-  // read configuration from Flash
-  //
   if(!this->has_config) this->get_config();
   
   Logger.Info_f(F("Starting Access Point..."));
-  WiFi.mode(WIFI_AP_STA);
+  WiFi.mode(WIFI_AP);
   WiFi.softAP(assid, asecret);
   this->wifi_ap_on = true;
 
@@ -161,6 +197,18 @@ void Config::StartAP()
   Logger.Info_f(F("ESP Board MAC Address: %s"), WiFi.macAddress().c_str());
   Logger.Info_f(F("AP SSID: %s"), WiFi.softAPSSID().c_str());
   Logger.Info_f(F("AP Passkey: %s"), asecret);
+
+  this->StartServer();
+}
+
+/**
+ * @brief Registers the routes of the configuration page and starts the web server. Does nothing if it is already running.
+ * Works in both station and access point mode.
+ */
+void Config::StartServer()
+{
+  if(this->server_started) return;
+  this->server_started = true;
 
   server.onNotFound([](AsyncWebServerRequest *request) {
     Logger.Error_f(F("Requested resource not found: %s"), request->url().c_str());
@@ -228,6 +276,26 @@ void Config::StartAP()
   this->server.on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest *request){
     request->send(200, "image/x-icon", favicon_ico, favicon_ico_len);
   });
+  // Files that make the page installable as an app. They are served as raw bytes, without the template processor.
+  // The reverse proxy in front of the wheel terminates HTTPS; everything else lives here, on the wheel.
+  struct PwaFile { const char* path; const char* type; const uint8_t* data; size_t len; bool no_cache; };
+  static const PwaFile pwa_files[] = {
+    { "/sw.js",                    "text/javascript",           pwa_sw_js,        pwa_sw_js_len,        true  },
+    { "/offline.html",             "text/html",                 pwa_offline_html, pwa_offline_html_len, false },
+    { "/manifest.webmanifest",     "application/manifest+json", pwa_manifest,     pwa_manifest_len,     true  },
+    { "/icons/icon-192x192.png",   "image/png",                 pwa_icon_192,     pwa_icon_192_len,     false },
+    { "/icons/icon-512x512.png",   "image/png",                 pwa_icon_512,     pwa_icon_512_len,     false },
+    { "/icons/apple-touch-icon.png","image/png",                pwa_icon_apple,   pwa_icon_apple_len,   false },
+    { "/icons/favicon.svg",        "image/svg+xml",             pwa_favicon_svg,  pwa_favicon_svg_len,  false },
+  };
+  for (const PwaFile& f : pwa_files) {
+    this->server.on(f.path, HTTP_GET, [&f](AsyncWebServerRequest *request){
+      AsyncWebServerResponse *response = request->beginResponse_P(200, f.type, f.data, f.len);
+      // sw.js and the manifest must always be revalidated so that updates are noticed.
+      response->addHeader("Cache-Control", f.no_cache ? "no-cache" : "public, max-age=86400");
+      request->send(response);
+    });
+  }
   server.begin();
 }
 

@@ -40,15 +40,15 @@
                                     // Wi-Fi permanently take most of the heap, so 18 KB free is normal with both on.
 
 /**
- * @brief Note on the UART clock. On the original ESP32 (and the ESP32-S2) the Arduino core runs the UART from the 
- * 1 MHz REF_TICK clock for baud rates up to 250000, so the rate does not change with the CPU frequency. The 
- * communication with Candle2 and the bridge needs 230400 baud, and with REF_TICK there we saw corrupted and 
- * garbled characters that go away when the UART runs from the 80 MHz APB clock instead. Since core 3.3.0 the 
- * clock can be selected: HostLink calls Serial.setClockSource(UART_CLK_SRC_APB) before every Serial.begin(), so 
- * the core does not need to be patched any more. The firmware therefore requires core 3.3.0 or newer.
- * @remarks The APB clock is 80 MHz as long as the CPU runs at 80 MHz or faster. If you ever lower the CPU 
- * frequency below that, the baud rate follows it.
- */
++ * @brief Note on the UART clock. On the original ESP32 (and the ESP32-S2) the Arduino core runs the UART from the 
++ * 1 MHz REF_TICK clock for baud rates up to 250000, so the rate does not change with the CPU frequency. The 
++ * communication with Candle2 and the bridge needs 230400 baud, and with REF_TICK there we saw corrupted and 
++ * garbled characters that go away when the UART runs from the 80 MHz APB clock instead. Since core 3.3.0 the 
++ * clock can be selected: HostLink calls Serial.setClockSource(UART_CLK_SRC_APB) before every Serial.begin(), so 
++ * the core does not need to be patched any more. The firmware therefore requires core 3.3.0 or newer.
++ * @remarks The APB clock is 80 MHz as long as the CPU runs at 80 MHz or faster. If you ever lower the CPU 
++ * frequency below that, the baud rate follows it.
++ */
 
 static Config config;
 Wheel *wheel = NULL;
@@ -56,6 +56,7 @@ TaskHandle_t wifi_task = NULL;
 BluetoothSerial bt;
 static bool has_wifi = true;
 static bool config_mode = false;
+static bool ap_only = false;       // configuration mode fell back to the access point: no WiFi station, so no connector task
 
 /**
  * @brief Task runner keeping the Wifi connection up. Every 5 seconds it checks the connection and, if it is 
@@ -65,6 +66,7 @@ static bool config_mode = false;
 void connect_WiFi(void* args)
 {
   bool connected = false;       // true once a connection was established; used to word the first message
+  bool time_set = false;        // true once the time was set from the time server
 
   while(true)
   {  
@@ -88,12 +90,22 @@ void connect_WiFi(void* args)
       {
         if(wheel != NULL) wheel->write_status_message(F("Wifi connected to %s: %s"), config.ssid.c_str(), WiFi.localIP().toString().c_str());
         config.InitializeTime();
+        time_set = true;
       }
       else
       {
         if(wheel != NULL) wheel->write_status_message(F("Wifi failed to connect to %s"), config.ssid.c_str());
       }
       Logger.Info_f(F("Free heap: %d"), ESP.getFreeHeap()); 
+    }
+    else if(!time_set)
+    {
+      // Configuration mode joins the WiFi before this task exists, so the connection is up from the start and the 
+      // block above never runs. Set the time here instead.
+      connected = true;
+      if(wheel != NULL) wheel->write_status_message(F("Wifi connected to %s: %s"), config.ssid.c_str(), WiFi.localIP().toString().c_str());
+      config.InitializeTime();
+      time_set = true;
     }
     vTaskDelay(pdMS_TO_TICKS(5000));
   }
@@ -199,27 +211,29 @@ void setup()
   //
   if(AP_ENABLE_PIN == 0)
   {
-    config.StartAP();
+    ap_only = !config.StartConfigMode();
   }
   else
   {
-    Logger.Info_f(F("Checking Configuration AP Enable on pin GPIO%i."), AP_ENABLE_PIN);
+    Logger.Info_f(F("Checking Configuration Mode Enable on pin GPIO%i."), AP_ENABLE_PIN);
     pinMode(AP_ENABLE_PIN, INPUT_PULLUP); 
     if(digitalRead(AP_ENABLE_PIN) == LOW)
     {
-      Logger.Info_f(F("Config AP enabled. Pull GPIO%i high to disable the Config AP."), AP_ENABLE_PIN);
+      Logger.Info_f(F("Config mode enabled. Pull GPIO%i high to disable the Config mode."), AP_ENABLE_PIN);
       config_mode = true;
-      config.StartAP();
+      ap_only = !config.StartConfigMode();
     }
     else
     {
       config_mode = false;
-      Logger.Info_f(F("Config AP disabled. Pull GPIO%i low to enable the Config AP."), AP_ENABLE_PIN);  
+      Logger.Info_f(F("Config mode disabled. Pull GPIO%i low to enable the Config mode."), AP_ENABLE_PIN);  
     }
   }
 
   wheel = new Wheel();
-  if(config.enable_wifi)
+  // The connector keeps the WiFi up (and sets the time), also after configuration mode joined the WiFi. It stays off 
+  // only while the access point is serving the page: connecting would bring the station up next to it again.
+  if(config.enable_wifi && !ap_only)
   {
     xTaskCreatePinnedToCore(connect_WiFi, "wificonnector", WIFI_TASK_STACK, NULL, 1, &wifi_task, 1);
     StackWatch::add("wificonnector", wifi_task, WIFI_TASK_STACK);

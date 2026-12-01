@@ -75,14 +75,24 @@ class Config
     void Print();
 
     /**
-     * @brief Starts an access point at the ESP. 
-     * Starts a webserver at 192.168.1.4
-     * Hosts a website at root (/) to configure the local WiFi.
-     * Writes the password to the EEPROM of the ESP
-     * Connects to the WiFi, when it is possible with the credentials from the EEPROM. 
-     * 
+     * @brief Brings up the configuration mode. With WiFi credentials stored it joins that WiFi as a station and serves the 
+     * configuration page there; if that fails, or there are no credentials, it starts the access point only. 
+     * Station and access point are never on together.
+     * @return true if the page is served through the configured WiFi, false if through the access point
+     */
+    bool StartConfigMode();
+
+    /**
+     * @brief Starts the access point at the ESP (access point only, no station) and the configuration web server on it.
+     * Hosts a website at root (/) to configure the local WiFi. Restart the wheel after saving new WiFi information.
      */
     void StartAP();
+
+    /**
+     * @brief Registers the routes of the configuration page and starts the web server (once). Works in station and 
+     * access point mode.
+     */
+    void StartServer();
     
     /**
      * @brief Stops the access point at the ESP. 
@@ -211,6 +221,7 @@ class Config
     bool values_saved = false;
     bool wifi_connected = false;
     bool wifi_ap_on = false;
+    bool server_started = false;
     static AsyncWebServer server;
 };
 

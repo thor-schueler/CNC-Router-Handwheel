@@ -1,0 +1,14 @@
+# Replace the hostname and the wheel's address. /srv/wheel-pwa holds sw.js, offline.html, manifest.webmanifest and icons/.
+cnc-pi:8443, cnc-pi.lan:8443, cnc-pi.local:8443 {
+	tls internal
+
+	# everything else is the config page on the ESP32
+	handle {
+		reverse_proxy 192.168.1.107:80 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 8s
+			}
+		}
+	}
+}
