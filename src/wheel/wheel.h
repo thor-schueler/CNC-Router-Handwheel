@@ -124,6 +124,12 @@ class Wheel
         bool upstream_active() const;
 
         /**
+         * @brief Gets how long ago the last usable status line (with a work position) arrived.
+         * @return the age in ms, or UINT32_MAX if none arrived yet or the bridge reported it cannot tell the position.
+         */
+        uint32_t upstream_age_ms() const;
+
+        /**
          * @brief Receives lines from the host (registered with HostLink::set_line_handler). Status lines update the 
          * position when accept_status is on; everything else (PONG, ERR, anything unknown) is ignored.
          * @param line - the line without line ending.
@@ -271,6 +277,7 @@ class Wheel
 
         SemaphoreHandle_t _display_mutex;
         
+        uint32_t _status_rx_at = 0;             // millis() of the last status line received, whatever it held (to log late ones)
         volatile uint32_t _upstream_at = 0;     // millis() of the last status that set the position, 0 = none or invalidated
         portMUX_TYPE _pos_mux = portMUX_INITIALIZER_UNLOCKED;       // guards _x/_y/_z against the host line handler and the wheel task
         float _x = 0.0;
