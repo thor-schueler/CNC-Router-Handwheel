@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <EEPROM.h>
-#include <regex>
+#include <cctype>
 #include "config_page.h"
 #include "pwa_assets.h"
 #include "../logging/SerialLogger.h"
@@ -10,6 +10,46 @@
 
 const char *assid = ACCESS_POINT_NAME;
 const char *asecret = ACCESS_POINT_PWD;
+/**
+ * @brief The fields of one command on the page, parsed from a name such as "3_CMD", "3_CMD_ALT", "3_CMD_NAME", 
+ * "3_CMD_NAME_ALT" or "3_CMD_0X". Same names as the pattern
+ *   ([0-9]{1,})_CMD_?(NAME)?_?(ALT)?(0X)?(0Y)?(0Z)?
+ * that was used here as a std::regex. That was compiled for every token of the page (about a hundred per page load) and 
+ * once per save. A compile needs several KB of internal heap for a moment and a lot of time on the network task; the 
+ * lowest free heap of the firmware (under 3 KB) was reached while the page was served.
+ * @param s - the name or token
+ * @param index - receives the command index (the number in the name minus one)
+ * @param name - receives true if the name contains NAME
+ * @param alt - receives true if the name contains ALT
+ * @param zx - receives true if the name contains 0X
+ * @param zy - receives true if the name contains 0Y
+ * @param zz - receives true if the name contains 0Z
+ * @return true if s is such a name (the whole of it) and the index is valid (0 - 255), false otherwise
+ */
+static bool parse_command_field(const char* s, int &index, bool &name, bool &alt, bool &zx, bool &zy, bool &zz)
+{
+  if(s == nullptr || !isdigit((unsigned char)*s)) return false;
+  long n = 0;
+  while(isdigit((unsigned char)*s))
+  {
+    n = n * 10 + (*s - '0');
+    if(n > 1000) return false;
+    s++;
+  }
+  if(strncmp(s, "_CMD", 4) != 0) return false;
+  s += 4;
+  if(*s == '_') s++;
+  name = strncmp(s, "NAME", 4) == 0;  if(name) s += 4;
+  if(*s == '_') s++;
+  alt = strncmp(s, "ALT", 3) == 0;    if(alt) s += 3;
+  zx = strncmp(s, "0X", 2) == 0;      if(zx) s += 2;
+  zy = strncmp(s, "0Y", 2) == 0;      if(zy) s += 2;
+  zz = strncmp(s, "0Z", 2) == 0;      if(zz) s += 2;
+  if(*s != '\0') return false;
+  index = (int)n - 1;
+  return index >= 0 && index <= 255;     // the commands are keyed by uint8_t
+}
+
 const char *PARAM_INPUT_ssid = "SSID";
 const char *PARAM_INPUT_psw = "psw";
 const char *PARAM_INPUT_baudrate = "BAUDRATE";
@@ -63,6 +103,7 @@ bool Config::Connect_Wifi()
     digitalWrite(LED_BUILTIN, HIGH); 
     if (this->password[0] == '\0') Logger.Info(F("No WiFi password set. Continue without..."));
     WiFi.begin(this->ssid.c_str(), this->password.c_str());
+    Logger.Info("");
     for (int i = 0; i <= 20; i += 1)
     {
       delay(500);
@@ -228,8 +269,6 @@ void Config::StartServer()
     });
   });
   this->server.on("/", HTTP_POST, [=](AsyncWebServerRequest *request) {
-    std::regex pattern("([0-9]{1,})_CMD_?(NAME)?_?(ALT)?(0X)?(0Y)?(0Z)?");
-    std::cmatch match;
     int baudrate = this->baud_rate;
     int params_amount = request->params();
     for(auto &p : Commands)
@@ -256,20 +295,20 @@ void Config::StartServer()
       else if (strcmp(p->name().c_str(), PARAM_INPUT_hostname) == 0) this->hostname = String(p->value());
       else if (strcmp(p->name().c_str(), PARAM_INPUT_bt_device_name) == 0) this->bt_device_name = String(p->value());
       else if (strcmp(p->name().c_str(), PARAM_INPUT_baudrate) == 0) this->baud_rate = (uint32_t)strtol((p->value()).c_str(), NULL, 10);
-      else if (std::regex_match(p->name().c_str(), match, pattern))
+      else
       {
+        int idx; bool is_name, is_alt, zx, zy, zz;
+        if(parse_command_field(p->name().c_str(), idx, is_name, is_alt, zx, zy, zz))
+        {
           // we have a match to a command attribute. 
-          if (match[1].matched)
-          {
-            int idx = std::stoi(match[1].str())-1;
-            if(!match[2].matched && !match[3].matched && !match[4].matched && !match[5].matched && !match[6].matched) Commands[idx]._command_on = Command_t::unescape_ctrl_characters(p->value());
-            if(!match[2].matched && match[3].matched) Commands[idx]._command_off = Command_t::unescape_ctrl_characters(p->value());
-            if(match[2].matched && !match[3].matched) Commands[idx]._name_on = p->value();
-            if(match[2].matched && match[3].matched) Commands[idx]._name_off = p->value();
-            Commands[idx]._zero_x |= match[4].matched;  
-            Commands[idx]._zero_y |= match[5].matched;  
-            Commands[idx]._zero_z |= match[6].matched; 
-          }
+          if(!is_name && !is_alt && !zx && !zy && !zz) Commands[idx]._command_on = Command_t::unescape_ctrl_characters(p->value());
+          if(!is_name && is_alt) Commands[idx]._command_off = Command_t::unescape_ctrl_characters(p->value());
+          if(is_name && !is_alt) Commands[idx]._name_on = p->value();
+          if(is_name && is_alt) Commands[idx]._name_off = p->value();
+          Commands[idx]._zero_x |= zx;  
+          Commands[idx]._zero_y |= zy;  
+          Commands[idx]._zero_z |= zz; 
+        }
       }
     }
     Command_t::merge(&Wheel::Commands, &this->Commands, true);
@@ -354,8 +393,6 @@ void Config::not_found(AsyncWebServerRequest *request)
  */
 String Config::processor(const String &var)
 {
-  std::regex pattern("([0-9]{1,})_CMD_?(NAME)?_?(ALT)?(0X)?(0Y)?(0Z)?");
-  std::cmatch match;
   if (var == "SUCCESSFULLY_CONNECTED" && this->wifi_connected == true) return F("<p class=\"notice ok\">Successfully connected to WiFi!</p>");
   if (var == "SUCCESSFULLY_CONNECTED" && this->wifi_connected == false) return F("<p class=\"notice error\">Not connected to WiFi!</p>");
   if (var == "PLEASE_RESTART" && this->values_saved == true) return F("<p class=\"notice\">Settings saved! Please restart the controller.</p>");
@@ -371,19 +408,16 @@ String Config::processor(const String &var)
   if (var == "ACCEPT_STATUS") return this->accept_status ? F("checked") : F("");
   if (var == "SUPPRESS_LOGGING") return this->suppress_logging ? F("checked") : F("");
   if (var == "SUPPRESS_STATUS") return this->suppress_status ? F("checked") : F("");
-  if (std::regex_match(var.c_str(), match, pattern))
+  int idx; bool is_name, is_alt, zx, zy, zz;
+  if (parse_command_field(var.c_str(), idx, is_name, is_alt, zx, zy, zz))
   { 
-    if (match[1].matched)
-    {
-      int idx = std::stoi(match[1].str())-1;
-      if(!match[2].matched && !match[3].matched &&!match[4].matched && !match[5].matched && !match[6].matched) return Command_t::escape_ctrl_characters(Commands[idx]._command_on);
-      if(!match[2].matched && match[3].matched) return Command_t::escape_ctrl_characters(Commands[idx]._command_off);
-      if(match[2].matched && !match[3].matched) return Commands[idx]._name_on;
-      if(match[2].matched && match[3].matched) return Commands[idx]._name_off;
-      if(match[4].matched) return Commands[idx]._zero_x ? F("checked") : F("");
-      if(match[5].matched) return Commands[idx]._zero_y ? F("checked") : F("");
-      if(match[6].matched) return Commands[idx]._zero_z ? F("checked") : F("");
-    }
+    if(!is_name && !is_alt && !zx && !zy && !zz) return Command_t::escape_ctrl_characters(Commands[idx]._command_on);
+    if(!is_name && is_alt) return Command_t::escape_ctrl_characters(Commands[idx]._command_off);
+    if(is_name && !is_alt) return Commands[idx]._name_on;
+    if(is_name && is_alt) return Commands[idx]._name_off;
+    if(zx) return Commands[idx]._zero_x ? F("checked") : F("");
+    if(zy) return Commands[idx]._zero_y ? F("checked") : F("");
+    if(zz) return Commands[idx]._zero_z ? F("checked") : F("");
   }
   Logger.Info_f(F("Unknonw token: %s"), var.c_str());
   return String();
