@@ -297,7 +297,7 @@ class HostLink
          * @param newline - true to add '\n'.
          * @param kind - the kind of line. Only Command is sent to a congested Bluetooth client.
          */
-        void emit(const char* body, size_t len, bool newline, Kind kind);
+        bool emit(const char* body, size_t len, bool newline, Kind kind, bool realtime = false);
 
         /**
          * @brief Copies a log line into the history ring. The caller holds the lock. Lines longer than 
@@ -346,7 +346,7 @@ class HostLink
         static const uint32_t kLogWaitMs = 20;          // a log or status line waits this long
         static const uint32_t kRealtimeWaitMs = 5;      // the e-stop waits this long, then writes anyway
         static const uint32_t kBtSlowMs = 50;           // a Bluetooth write slower than this marks the client as congested
-        static const uint32_t kBtBackoffMs = 1000;      // ... and logs/status are not sent over Bluetooth for this long
+        static const uint32_t kBtBackoffMs = 1000;      // ... and logs, status and commands are not sent over Bluetooth for this long (see emit())
         static const size_t   kLineMax = 192;           // buffer of write_linef
         static const size_t   kLogStackBytes = 128;     // log lines up to this size need no heap
         static const size_t   kLogSlots = 64;           // lines in the log history ring
