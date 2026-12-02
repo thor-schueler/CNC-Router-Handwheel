@@ -64,9 +64,10 @@ class Config
 
     /**
      * @brief Initialize system time from time server.
-     * 
+     * @param timeout_ms - how long to wait for the time server before giving up
+     * @return true if the time was set, false if the time server did not answer in time
      */
-    void InitializeTime();
+    bool InitializeTime(uint32_t timeout_ms = 30000);
 
     /**
      * @brief Prints the current configuration

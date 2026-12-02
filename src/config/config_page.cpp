@@ -96,19 +96,27 @@ void Config::Initialize(bool print)
 
 /**
  * @brief Initialize system time from time server.
- * 
+ * @param timeout_ms - how long to wait for the time server before giving up
+ * @return true if the time was set, false if the time server did not answer in time
  */
-void Config::InitializeTime()
+bool Config::InitializeTime(uint32_t timeout_ms)
 {
   Logger.Info("Setting time using SNTP");
   configTime(GMT_OFFSET_SECS, GMT_OFFSET_SECS_DST, NTP_SERVERS);
+  uint32_t started = millis();
   time_t now = time(NULL);
   while (now < UNIX_TIME_NOV_13_2017)
   {
+    if(millis() - started >= timeout_ms)
+    {
+      Logger.Error(F("The time server did not answer. The time is not set."));
+      return false;
+    }
     delay(500);
     now = time(nullptr);
   }
   Logger.Info("Time initialized!");
+  return true;
 }
 
 /**
