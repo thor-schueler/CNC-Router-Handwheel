@@ -323,11 +323,11 @@ void Wheel::on_host_line(const char* line, HostLink::Transport from, void* ctx)
     }
     portEXIT_CRITICAL(&_this->_pos_mux);
 
-    // The spindle toggle button follows the machine whenever the machine's spindle state changes (and with the first
-    // status after the bridge has been away): the press has already flipped the state, so the status that confirms it
-    // changes nothing, and a stale accessory report right after a press does not undo it as there is no change to act on.
-    if(st.disconnected) _this->_host_spindle = -1;
-    else if(st.has_accessory && (int8_t)st.spindle_on != _this->_host_spindle)
+    // The state of the machine's spindle, as the bridge reports it (it overrides Grbl's own accessory report, which is
+    // seconds behind, with what it has just done itself). The spindle buttons choose M3 or M5 from it; the toggle state
+    // is kept in step for when no state is reported.
+    if(st.disconnected || !st.has_accessory) _this->_host_spindle = -1;
+    else
     {
         _this->_host_spindle = st.spindle_on ? 1 : 0;
         _this->sync_spindle_toggle(st.spindle_on);
@@ -335,9 +335,9 @@ void Wheel::on_host_line(const char* line, HostLink::Transport from, void* ctx)
 }
 
 /**
- * @brief Brings the toggle state of the spindle button in step with the machine. See the declaration.
+ * @brief Finds the buttons that toggle the spindle. See the declaration.
  */
-void Wheel::sync_spindle_toggle(bool on)
+uint16_t Wheel::spindle_toggle_mask() const
 {
     uint16_t mask = 0;
     for(uint8_t i = 0; i < 12; i++)
@@ -346,6 +346,15 @@ void Wheel::sync_spindle_toggle(bool on)
         if(it == Commands.end()) continue;
         if(gcode_has_m(it->second._command_on.c_str(), 3, 4) && gcode_has_m(it->second._command_off.c_str(), 5)) mask |= (1 << i);
     }
+    return mask;
+}
+
+/**
+ * @brief Sets the toggle state of the spindle buttons to the machine's spindle. See the declaration.
+ */
+void Wheel::sync_spindle_toggle(bool on)
+{
+    uint16_t mask = spindle_toggle_mask();
     if(mask == 0) return;
     portENTER_CRITICAL(&_pos_mux);
     uint16_t before = _command_state;
@@ -412,7 +421,17 @@ void Wheel::extended_GPIO_watcher(void* args)
                     if(!(button_state & (1<<i)))
                     {
                         String n, c;
-                        if(_this->_command_state & (1<<i))
+                        // A spindle button sends M5 while the machine's spindle runs and M3 while it does not, whatever
+                        // came before: a press that did not take effect (a job is running, the bridge ignored it) must not
+                        // turn the next one around. Without a spindle state from the bridge it toggles as the others do.
+                        bool from_machine = false;
+                        bool send_off = (_this->_command_state & (1<<i)) != 0;
+                        if(_this->upstream_active() && _this->_host_spindle >= 0 && (_this->spindle_toggle_mask() & (1 << i)))
+                        {
+                            send_off = _this->_host_spindle == 1;
+                            from_machine = true;
+                        }
+                        if(send_off)
                         {
                             n = Commands[i]._name_off == "" ? Commands[i]._name_on : Commands[i]._name_off;
                             c = Commands[i]._command_off == "" ? Commands[i]._command_on : Commands[i]._command_off;
@@ -431,9 +450,12 @@ void Wheel::extended_GPIO_watcher(void* args)
                                     // (multi-line commands containing 0x0A are fine,
                                     //they go out as one locked write sequence; no flush)
                             
-                            portENTER_CRITICAL(&_this->_pos_mux);
-                            _this->_command_state ^= (1 << i);
-                            portEXIT_CRITICAL(&_this->_pos_mux);
+                            if(!from_machine)
+                            {
+                                portENTER_CRITICAL(&_this->_pos_mux);
+                                _this->_command_state ^= (1 << i);
+                                portEXIT_CRITICAL(&_this->_pos_mux);
+                            }
 
                             // with status from the host the next status line shows the new zero; only count locally without it
                             portENTER_CRITICAL(&_this->_pos_mux);
