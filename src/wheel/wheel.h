@@ -139,8 +139,15 @@ class Wheel
         static void on_host_line(const char* line, HostLink::Transport from, void* ctx);
 
         /**
-         * @brief Brings the toggle state of the spindle button in step with the machine: every command that starts
-         * the spindle (M3 or M4) when off and stops it (M5) when on is set to "spindle is on" or "spindle is off".
+         * @brief Finds the buttons that toggle the spindle: the commands whose on command contains M3 or M4 and whose off
+         * command contains M5.
+         * @return a bit per button (bit i = button i).
+         */
+        uint16_t spindle_toggle_mask() const;
+
+        /**
+         * @brief Sets the toggle state of the spindle buttons to the machine's spindle (the fallback for a status without
+         * a spindle state: the buttons then toggle as the others do).
          * @param on - whether the machine's spindle is running.
          */
         void sync_spindle_toggle(bool on);
@@ -294,7 +301,7 @@ class Wheel
         bool _has_emergency = false;
         uint16_t _button_state = 0xff;
         uint16_t _command_state = 0x00;         // bit per button: the next press sends the off command; guarded by _pos_mux
-        int8_t _host_spindle = -1;              // spindle state in the last host status: 1 on, 0 off, -1 not known
+        volatile int8_t _host_spindle = -1;              // spindle state in the last host status: 1 on, 0 off, -1 not known
 
         int8_t _direction = 0;
         int16_t _wheel_encoded = 0x0;
