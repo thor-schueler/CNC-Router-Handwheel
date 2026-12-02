@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <EEPROM.h>
-#include <regex>
+#include <cctype>
 #include "config_page.h"
 #include "pwa_assets.h"
 #include "../logging/SerialLogger.h"
@@ -10,6 +10,46 @@
 
 const char *assid = ACCESS_POINT_NAME;
 const char *asecret = ACCESS_POINT_PWD;
+/**
+ * @brief The fields of one command on the page, parsed from a name such as "3_CMD", "3_CMD_ALT", "3_CMD_NAME", 
+ * "3_CMD_NAME_ALT" or "3_CMD_0X". Same names as the pattern
+ *   ([0-9]{1,})_CMD_?(NAME)?_?(ALT)?(0X)?(0Y)?(0Z)?
+ * that was used here as a std::regex. That was compiled for every token of the page (about a hundred per page load) and 
+ * once per save. A compile needs several KB of internal heap for a moment and a lot of time on the network task; the 
+ * lowest free heap of the firmware (under 3 KB) was reached while the page was served.
+ * @param s - the name or token
+ * @param index - receives the command index (the number in the name minus one)
+ * @param name - receives true if the name contains NAME
+ * @param alt - receives true if the name contains ALT
+ * @param zx - receives true if the name contains 0X
+ * @param zy - receives true if the name contains 0Y
+ * @param zz - receives true if the name contains 0Z
+ * @return true if s is such a name (the whole of it) and the index is valid (0 - 255), false otherwise
+ */
+static bool parse_command_field(const char* s, int &index, bool &name, bool &alt, bool &zx, bool &zy, bool &zz)
+{
+  if(s == nullptr || !isdigit((unsigned char)*s)) return false;
+  long n = 0;
+  while(isdigit((unsigned char)*s))
+  {
+    n = n * 10 + (*s - '0');
+    if(n > 1000) return false;
+    s++;
+  }
+  if(strncmp(s, "_CMD", 4) != 0) return false;
+  s += 4;
+  if(*s == '_') s++;
+  name = strncmp(s, "NAME", 4) == 0;  if(name) s += 4;
+  if(*s == '_') s++;
+  alt = strncmp(s, "ALT", 3) == 0;    if(alt) s += 3;
+  zx = strncmp(s, "0X", 2) == 0;      if(zx) s += 2;
+  zy = strncmp(s, "0Y", 2) == 0;      if(zy) s += 2;
+  zz = strncmp(s, "0Z", 2) == 0;      if(zz) s += 2;
+  if(*s != '\0') return false;
+  index = (int)n - 1;
+  return index >= 0 && index <= 255;     // the commands are keyed by uint8_t
+}
+
 const char *PARAM_INPUT_ssid = "SSID";
 const char *PARAM_INPUT_psw = "psw";
 const char *PARAM_INPUT_baudrate = "BAUDRATE";
@@ -17,6 +57,23 @@ const char *PARAM_INPUT_bt_device_name = "BT_DEVICE_NAME";
 const char *PARAM_INPUT_hostname = "HOSTNAME";
 const char *PARAM_INPUT_enable_wifi = "ENABLE_WIFI";
 const char *PARAM_INPUT_enable_bt = "ENABLE_BT";
+const char *PARAM_INPUT_wifi_sleep = "WIFI_SLEEP";
+const char *PARAM_INPUT_pause_wifi = "PAUSE_WIFI_WITH_BT";
+const char *PARAM_INPUT_wifi_pause_after = "WIFI_PAUSE_AFTER";
+const char *PARAM_INPUT_wifi_resume_after = "WIFI_RESUME_AFTER";
+const char *PARAM_INPUT_wifi_time_wait = "WIFI_TIME_WAIT";
+
+/**
+ * @brief Brings a number of seconds into its range.
+ * @param value - the number
+ * @param lo - the smallest allowed value
+ * @param hi - the largest allowed value
+ * @return uint16_t - value, or lo or hi if it is outside
+ */
+static uint16_t clamp_seconds(long value, long lo, long hi)
+{
+  return (uint16_t)(value < lo ? lo : (value > hi ? hi : value));
+}
 const char *PARAM_INPUT_cancel_jog = "CANCEL_JOG";
 const char *PARAM_INPUT_accept_status = "ACCEPT_STATUS";
 const char *PARAM_INPUT_suppress_logging = "SUPPRESS_LOGGING";
@@ -63,6 +120,8 @@ bool Config::Connect_Wifi()
     digitalWrite(LED_BUILTIN, HIGH); 
     if (this->password[0] == '\0') Logger.Info(F("No WiFi password set. Continue without..."));
     WiFi.begin(this->ssid.c_str(), this->password.c_str());
+    this->ApplyWifiSleep();
+    Logger.Info("");
     for (int i = 0; i <= 20; i += 1)
     {
       delay(500);
@@ -96,19 +155,27 @@ void Config::Initialize(bool print)
 
 /**
  * @brief Initialize system time from time server.
- * 
+ * @param timeout_ms - how long to wait for the time server before giving up
+ * @return true if the time was set, false if the time server did not answer in time
  */
-void Config::InitializeTime()
+bool Config::InitializeTime(uint32_t timeout_ms)
 {
   Logger.Info("Setting time using SNTP");
   configTime(GMT_OFFSET_SECS, GMT_OFFSET_SECS_DST, NTP_SERVERS);
+  uint32_t started = millis();
   time_t now = time(NULL);
   while (now < UNIX_TIME_NOV_13_2017)
   {
+    if(millis() - started >= timeout_ms)
+    {
+      Logger.Error(F("The time server did not answer. The time is not set."));
+      return false;
+    }
     delay(500);
     now = time(nullptr);
   }
   Logger.Info("Time initialized!");
+  return true;
 }
 
 /**
@@ -127,6 +194,10 @@ void Config::Print()
   Logger.Info_f(F("SSID Password: %s"), password.length() > 0 ? F("******") : F(""));
   Logger.Info_f(F("Enable Bluetooth: %s"), this->enable_bt ? F("Yes") : F("No"));
   Logger.Info_f(F("Bluetooth Device Name: %s"), this->bt_device_name.c_str());
+  Logger.Info_f(F("WIFI sleep: %s"), this->wifi_sleep ? F("Yes") : F("No"));
+  Logger.Info_f(F("Pause WIFI with Bluetooth: %s (after %us, resume after %us, time server wait %us)"), 
+    this->pause_wifi_with_bt ? F("Yes") : F("No"), (unsigned)this->wifi_pause_after_s, (unsigned)this->wifi_resume_after_s, 
+    (unsigned)this->wifi_time_wait_s);
   Logger.Info_f(F("Serial Baud Rate: %u"), baud_rate);
   Logger.Info_f(F("Cancel jog on direction change: %s"), this->cancel_jog_on_change ? F("Yes") : F("No"));
   Logger.Info_f(F("Accept status from host: %s"), this->accept_status ? F("Yes") : F("No"));
@@ -157,7 +228,7 @@ bool Config::StartConfigMode()
   {
     Logger.Info_f(F("Configuration mode: joining WiFi %s as a station..."), this->ssid.c_str());
     WiFi.mode(WIFI_STA);
-    WiFi.setSleep(false);                         // modem sleep adds latency to every request
+    this->ApplyWifiSleep();
     for(int attempt = 0; attempt < STA_JOIN_ATTEMPTS && !WiFi.isConnected(); attempt++) this->Connect_Wifi();
     if(WiFi.isConnected())
     {
@@ -214,14 +285,12 @@ void Config::StartServer()
     request->send(404, "text/plain", "Not found");
   });
   server.on("/", HTTP_GET, [=](AsyncWebServerRequest *request) {
-    this->values_saved = false;
+    this->values_saved = request->hasParam("saved");       // set by the redirect that follows a save, see the POST handler
     request->send_P(200, "text/html", index_html, [=](const String &var){
       return this->processor(var);
     });
   });
   this->server.on("/", HTTP_POST, [=](AsyncWebServerRequest *request) {
-    std::regex pattern("([0-9]{1,})_CMD_?(NAME)?_?(ALT)?(0X)?(0Y)?(0Z)?");
-    std::cmatch match;
     int baudrate = this->baud_rate;
     int params_amount = request->params();
     for(auto &p : Commands)
@@ -232,6 +301,8 @@ void Config::StartServer()
     }
     this->enable_wifi = request->hasParam(PARAM_INPUT_enable_wifi, true);
     this->enable_bt = request->hasParam(PARAM_INPUT_enable_bt, true);
+    this->wifi_sleep = request->hasParam(PARAM_INPUT_wifi_sleep, true);
+    this->pause_wifi_with_bt = request->hasParam(PARAM_INPUT_pause_wifi, true);
     this->cancel_jog_on_change = request->hasParam(PARAM_INPUT_cancel_jog, true);
     Wheel::cancel_jog_on_change = this->cancel_jog_on_change;     // takes effect at once, no restart needed
     this->accept_status = request->hasParam(PARAM_INPUT_accept_status, true);
@@ -248,28 +319,35 @@ void Config::StartServer()
       else if (strcmp(p->name().c_str(), PARAM_INPUT_hostname) == 0) this->hostname = String(p->value());
       else if (strcmp(p->name().c_str(), PARAM_INPUT_bt_device_name) == 0) this->bt_device_name = String(p->value());
       else if (strcmp(p->name().c_str(), PARAM_INPUT_baudrate) == 0) this->baud_rate = (uint32_t)strtol((p->value()).c_str(), NULL, 10);
-      else if (std::regex_match(p->name().c_str(), match, pattern))
+      else if (strcmp(p->name().c_str(), PARAM_INPUT_wifi_pause_after) == 0) this->wifi_pause_after_s = clamp_seconds(strtol(p->value().c_str(), NULL, 10), 1, 3600);
+      else if (strcmp(p->name().c_str(), PARAM_INPUT_wifi_resume_after) == 0) this->wifi_resume_after_s = clamp_seconds(strtol(p->value().c_str(), NULL, 10), 1, 3600);
+      else if (strcmp(p->name().c_str(), PARAM_INPUT_wifi_time_wait) == 0) this->wifi_time_wait_s = clamp_seconds(strtol(p->value().c_str(), NULL, 10), 0, 600);
+      else
       {
+        int idx; bool is_name, is_alt, zx, zy, zz;
+        if(parse_command_field(p->name().c_str(), idx, is_name, is_alt, zx, zy, zz))
+        {
           // we have a match to a command attribute. 
-          if (match[1].matched)
-          {
-            int idx = std::stoi(match[1].str())-1;
-            if(!match[2].matched && !match[3].matched && !match[4].matched && !match[5].matched && !match[6].matched) Commands[idx]._command_on = Command_t::unescape_ctrl_characters(p->value());
-            if(!match[2].matched && match[3].matched) Commands[idx]._command_off = Command_t::unescape_ctrl_characters(p->value());
-            if(match[2].matched && !match[3].matched) Commands[idx]._name_on = p->value();
-            if(match[2].matched && match[3].matched) Commands[idx]._name_off = p->value();
-            Commands[idx]._zero_x |= match[4].matched;  
-            Commands[idx]._zero_y |= match[5].matched;  
-            Commands[idx]._zero_z |= match[6].matched; 
-          }
+          if(!is_name && !is_alt && !zx && !zy && !zz) Commands[idx]._command_on = Command_t::unescape_ctrl_characters(p->value());
+          if(!is_name && is_alt) Commands[idx]._command_off = Command_t::unescape_ctrl_characters(p->value());
+          if(is_name && !is_alt) Commands[idx]._name_on = p->value();
+          if(is_name && is_alt) Commands[idx]._name_off = p->value();
+          Commands[idx]._zero_x |= zx;  
+          Commands[idx]._zero_y |= zy;  
+          Commands[idx]._zero_z |= zz; 
+        }
       }
     }
     Command_t::merge(&Wheel::Commands, &this->Commands, true);
+    if(WiFi.isConnected()) this->ApplyWifiSleep();       // takes effect at once
     this->write_values_to_eeprom();
     this->Print();
-    request->send_P(200, "text/html", index_html, [=](const String &var){
-      return this->processor(var);
-    });
+    // Answer a save with a redirect to the page (Post/Redirect/Get). Showing the page as the answer to the POST left 
+    // the browser with a form post as its current page: a reload, which is all an installed app has, asked to send the 
+    // form again.
+    AsyncWebServerResponse *response = request->beginResponse(303);
+    response->addHeader("Location", "/?saved=1");
+    request->send(response);
     if(this->baud_rate != baudrate) ESP.restart();
   });
   this->server.on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest *request){
@@ -296,6 +374,14 @@ void Config::StartServer()
     });
   }
   server.begin();
+}
+
+/**
+ * @brief Applies wifi_sleep to the WiFi station: modem sleep on or off. Call it after the station was started.
+ */
+void Config::ApplyWifiSleep()
+{
+  WiFi.setSleep(this->wifi_sleep);
 }
 
 /**
@@ -346,8 +432,6 @@ void Config::not_found(AsyncWebServerRequest *request)
  */
 String Config::processor(const String &var)
 {
-  std::regex pattern("([0-9]{1,})_CMD_?(NAME)?_?(ALT)?(0X)?(0Y)?(0Z)?");
-  std::cmatch match;
   if (var == "SUCCESSFULLY_CONNECTED" && this->wifi_connected == true) return F("<p class=\"notice ok\">Successfully connected to WiFi!</p>");
   if (var == "SUCCESSFULLY_CONNECTED" && this->wifi_connected == false) return F("<p class=\"notice error\">Not connected to WiFi!</p>");
   if (var == "PLEASE_RESTART" && this->values_saved == true) return F("<p class=\"notice\">Settings saved! Please restart the controller.</p>");
@@ -359,23 +443,25 @@ String Config::processor(const String &var)
   if (var == "HOSTNAME") return this->hostname;  
   if (var == "ENABLE_WIFI") return this->enable_wifi ? F("checked") : F("");
   if (var == "ENABLE_BT") return this->enable_bt ? F("checked") : F("");
+  if (var == "WIFI_SLEEP") return this->wifi_sleep ? F("checked") : F("");
+  if (var == "PAUSE_WIFI_WITH_BT") return this->pause_wifi_with_bt ? F("checked") : F("");
+  if (var == "WIFI_PAUSE_AFTER") return String(this->wifi_pause_after_s);
+  if (var == "WIFI_RESUME_AFTER") return String(this->wifi_resume_after_s);
+  if (var == "WIFI_TIME_WAIT") return String(this->wifi_time_wait_s);
   if (var == "CANCEL_JOG") return this->cancel_jog_on_change ? F("checked") : F("");
   if (var == "ACCEPT_STATUS") return this->accept_status ? F("checked") : F("");
   if (var == "SUPPRESS_LOGGING") return this->suppress_logging ? F("checked") : F("");
   if (var == "SUPPRESS_STATUS") return this->suppress_status ? F("checked") : F("");
-  if (std::regex_match(var.c_str(), match, pattern))
+  int idx; bool is_name, is_alt, zx, zy, zz;
+  if (parse_command_field(var.c_str(), idx, is_name, is_alt, zx, zy, zz))
   { 
-    if (match[1].matched)
-    {
-      int idx = std::stoi(match[1].str())-1;
-      if(!match[2].matched && !match[3].matched &&!match[4].matched && !match[5].matched && !match[6].matched) return Command_t::escape_ctrl_characters(Commands[idx]._command_on);
-      if(!match[2].matched && match[3].matched) return Command_t::escape_ctrl_characters(Commands[idx]._command_off);
-      if(match[2].matched && !match[3].matched) return Commands[idx]._name_on;
-      if(match[2].matched && match[3].matched) return Commands[idx]._name_off;
-      if(match[4].matched) return Commands[idx]._zero_x ? F("checked") : F("");
-      if(match[5].matched) return Commands[idx]._zero_y ? F("checked") : F("");
-      if(match[6].matched) return Commands[idx]._zero_z ? F("checked") : F("");
-    }
+    if(!is_name && !is_alt && !zx && !zy && !zz) return Command_t::escape_ctrl_characters(Commands[idx]._command_on);
+    if(!is_name && is_alt) return Command_t::escape_ctrl_characters(Commands[idx]._command_off);
+    if(is_name && !is_alt) return Commands[idx]._name_on;
+    if(is_name && is_alt) return Commands[idx]._name_off;
+    if(zx) return Commands[idx]._zero_x ? F("checked") : F("");
+    if(zy) return Commands[idx]._zero_y ? F("checked") : F("");
+    if(zz) return Commands[idx]._zero_z ? F("checked") : F("");
   }
   Logger.Info_f(F("Unknonw token: %s"), var.c_str());
   return String();
@@ -437,6 +523,11 @@ void Config::read_values_from_eeprom(bool print)
     deserializeJson(d, s);
     this->enable_wifi = d["enable_wifi"]; 
     this->enable_bt = d["enable_bt"];
+    this->wifi_sleep = d["wifi_sleep"] | true;                // the next five are absent in configurations saved by older firmware
+    this->pause_wifi_with_bt = d["pause_wifi_with_bt"] | true;
+    this->wifi_pause_after_s = clamp_seconds(d["wifi_pause_after_s"] | 10, 1, 3600);
+    this->wifi_resume_after_s = clamp_seconds(d["wifi_resume_after_s"] | 30, 1, 3600);
+    this->wifi_time_wait_s = clamp_seconds(d["wifi_time_wait_s"] | 60, 0, 600);
     this->hostname = String(d["hostname"].as<String>());
     this->bt_device_name = String(d["bt_device_name"].as<String>());
     this->ssid = String(d["ssid"].as<String>());
@@ -510,6 +601,11 @@ void Config::write_values_to_eeprom()
   DynamicJsonDocument config = DynamicJsonDocument(EEPROM_SIZE);
   config["enable_wifi"] = this->enable_wifi;
   config["enable_bt"] = this->enable_bt;
+  config["wifi_sleep"] = this->wifi_sleep;
+  config["pause_wifi_with_bt"] = this->pause_wifi_with_bt;
+  config["wifi_pause_after_s"] = this->wifi_pause_after_s;
+  config["wifi_resume_after_s"] = this->wifi_resume_after_s;
+  config["wifi_time_wait_s"] = this->wifi_time_wait_s;
   config["hostname"] = this->hostname;
   config["bt_device_name"] = this->bt_device_name;
   config["ssid"] = this->ssid;

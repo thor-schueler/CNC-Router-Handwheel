@@ -196,10 +196,11 @@ bool HostLink::write_line(const char* line, Kind kind)
     }
     size_t len = strlen(line);
     if(kind == Kind::Log) store_log(line, len);
-    emit(line, len, true, kind);
+    bool sent = emit(line, len, true, kind);
     if(kind == Kind::Log) flush_bt_logs(kFlushPerWrite);
     if(locked) unlock();
-    return true;
+    if(!sent && kind == Kind::Command) _dropped_commands++;
+    return sent;
 }
 
 /**
@@ -236,7 +237,7 @@ bool HostLink::write_realtime(const char* bytes, size_t len)
 {
     if(bytes == nullptr || len == 0) return false;
     bool locked = lock(kRealtimeWaitMs);
-    emit(bytes, len, false, Kind::Command);
+    emit(bytes, len, false, Kind::Command, true);
     if(locked) unlock();
     return true;
 }
@@ -294,8 +295,10 @@ void HostLink::unlock()
  * @param len - the number of bytes.
  * @param newline - true to add '\n'.
  * @param kind - the kind of line. Only Command is sent to a congested Bluetooth client.
+ * @param realtime - true for the e-stop and jog cancel, which are written whatever the state of the client.
+ * @return false if the line was not written because the Bluetooth client is congested.
  */
-void HostLink::emit(const char* body, size_t len, bool newline, Kind kind)
+bool HostLink::emit(const char* body, size_t len, bool newline, Kind kind, bool realtime)
 {
     bool bt_up = _bt != nullptr && _bt->hasClient();
     if(!bt_up || _mirror_serial)
@@ -303,15 +306,19 @@ void HostLink::emit(const char* body, size_t len, bool newline, Kind kind)
         Serial.write((const uint8_t*)body, len);
         if(newline) Serial.write((uint8_t)'\n');
     }
-    if(!bt_up) { _bt_backoff = false; return; }
-    if(kind == Kind::Log && _ring != nullptr) return;   // log lines reach Bluetooth from the history ring, see flush_bt_logs()
+    if(!bt_up) { _bt_backoff = false; return true; }
+    if(kind == Kind::Log && _ring != nullptr) return true;  // log lines reach Bluetooth from the history ring, see flush_bt_logs()
 
     uint32_t now = millis();
     if(_bt_backoff && (int32_t)(now - _bt_backoff_until) >= 0) _bt_backoff = false;
-    if(kind != Kind::Command && _bt_backoff)
+    if(_bt_backoff && !realtime)
     {
-        _dropped_bt_logs++;     // the Bluetooth client is congested: never make a jog wait for a log line
-        return;
+        // The Bluetooth client is congested (it does not read, or the link is bad): a write would block this task for as
+        // long as the stack waits for the client, and the wheel would stop reacting. Logs and status lines are skipped,
+        // and so are commands: a jog that arrives seconds late is worse than one that does not arrive. One write per
+        // back-off period still goes out to find out whether the client is back. The e-stop is never held back.
+        if(kind != Kind::Command) _dropped_bt_logs++;
+        return kind != Kind::Command;
     }
 
     _bt->write((const uint8_t*)body, len);
@@ -322,6 +329,7 @@ void HostLink::emit(const char* body, size_t len, bool newline, Kind kind)
         _bt_backoff = true;
         _bt_backoff_until = millis() + kBtBackoffMs;
     }
+    return true;
 }
 
 /**

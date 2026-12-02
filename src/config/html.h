@@ -39,6 +39,12 @@ const char index_html[] PROGMEM = R"rawliteral(
       padding: 10px 16px; display: flex; align-items: center; gap: 10px;
     }
     header.bar h1 { margin: 0; font-size: 18px; font-weight: 500; color: var(--text); }
+    header.bar .refresh {
+      margin-left: auto; color: var(--text); text-decoration: none; padding: 4px 14px;
+      border: 1px solid var(--border-strong); border-radius: 3px;
+      background: linear-gradient(var(--btn-top), var(--btn-bottom));
+    }
+    header.bar .refresh:hover { background: linear-gradient(var(--btn-hover-top), var(--btn-hover-bottom)); }
     main { max-width: 1180px; margin: 0 auto; padding: 16px; }
     .widget {
       background: var(--surface); border: 1px solid var(--border); border-radius: 3px;
@@ -84,6 +90,7 @@ const char index_html[] PROGMEM = R"rawliteral(
 <body>
   <header class="bar">
     <h1>CNC Wheel Configuration</h1>
+    <a class="refresh" href="/">Refresh</a>
   </header>
   <main>
     <form action="/" method="post">
@@ -96,6 +103,14 @@ const char index_html[] PROGMEM = R"rawliteral(
           <div class="field"><label for="psw">Password:</label><input type="password" id="psw" maxlength="32" size="32" name="psw" autocomplete="current-password" value="%PWD%"></div>
           <div class="check"><input type="checkbox" id="ENABLE_BT" name="ENABLE_BT" %ENABLE_BT%><label for="ENABLE_BT">Enable Bluetooth</label></div>
           <div class="field"><label for="BT_DEVICE_NAME">Bluetooth Device Name:</label><input maxlength="32" size="32" type="text" id="BT_DEVICE_NAME" name="BT_DEVICE_NAME" value="%BT_DEVICE_NAME%"></div>
+          <div class="check"><input type="checkbox" id="WIFI_SLEEP" name="WIFI_SLEEP" %WIFI_SLEEP%><label for="WIFI_SLEEP">Let WIFI sleep between packets (modem sleep)</label></div>
+          <div class="hint">Saves power and lets Bluetooth share the radio better. This page answers a little slower. Takes effect when you save.</div>
+          <div class="check"><input type="checkbox" id="PAUSE_WIFI_WITH_BT" name="PAUSE_WIFI_WITH_BT" %PAUSE_WIFI_WITH_BT%><label for="PAUSE_WIFI_WITH_BT">Pause WIFI while a Bluetooth host is connected</label></div>
+          <div class="hint">Gives back the memory WIFI uses (about 24 KB) and keeps WIFI and Bluetooth from competing for the radio. This page cannot be reached while a Bluetooth host is connected: disconnect it (or plug in USB, if the bridge is set up for it) and wait for the resume delay below.</div>
+          <div class="field"><label for="WIFI_PAUSE_AFTER">Pause WIFI after Bluetooth has been connected for (seconds):</label><input type="number" min="1" max="3600" id="WIFI_PAUSE_AFTER" name="WIFI_PAUSE_AFTER" value="%WIFI_PAUSE_AFTER%"></div>
+          <div class="field"><label for="WIFI_RESUME_AFTER">Resume WIFI after Bluetooth has been gone for (seconds):</label><input type="number" min="1" max="3600" id="WIFI_RESUME_AFTER" name="WIFI_RESUME_AFTER" value="%WIFI_RESUME_AFTER%"></div>
+          <div class="field"><label for="WIFI_TIME_WAIT">Wait for the time server after the boot for at most (seconds):</label><input type="number" min="0" max="600" id="WIFI_TIME_WAIT" name="WIFI_TIME_WAIT" value="%WIFI_TIME_WAIT%"></div>
+          <div class="hint">WIFI is not paused before the time has been set from the time server, or this long after the boot if it never answers.</div>
         </div>
       </section>
       <section class="widget">

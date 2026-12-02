@@ -3,7 +3,7 @@
     "configuration": "JTAGAdapter=default,PSRAM=enabled,PartitionScheme=custom,CPUFreq=240,FlashMode=qio,FlashFreq=80,FlashSize=8M,UploadSpeed=921600,LoopCore=1,EventsCore=0,DebugLevel=none,EraseFlash=none,ZigbeeMode=default",
     "board": "esp32:esp32:esp32",
     "output": "./build",
-    "sketch": "CNC Router Handwheel - Firmware.ino",
+    "sketch": "cnc-router-handwheel.ino",
     "programmer": "esptool",
     "__prebuild": "@if exist .build (rd /s /q .build)",
     "postbuild": " ",

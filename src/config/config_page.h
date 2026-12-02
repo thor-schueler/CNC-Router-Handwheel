@@ -64,9 +64,10 @@ class Config
 
     /**
      * @brief Initialize system time from time server.
-     * 
+     * @param timeout_ms - how long to wait for the time server before giving up
+     * @return true if the time was set, false if the time server did not answer in time
      */
-    void InitializeTime();
+    bool InitializeTime(uint32_t timeout_ms = 30000);
 
     /**
      * @brief Prints the current configuration
@@ -116,6 +117,43 @@ class Config
      * 
      */
     bool enable_bt = true; 
+
+    /**
+     * @brief Whether the WiFi station may sleep between packets (modem sleep). On by default: it saves power and lets
+     * Bluetooth share the radio better. Without it requests to the configuration page are answered a little faster. 
+     * Applied when the station connects and when the configuration is saved, see ApplyWifiSleep().
+     */
+    bool wifi_sleep = true;
+
+    /**
+     * @brief Whether the WiFi station is taken down while a Bluetooth client is connected. On by default. This gives the 
+     * memory of WiFi back (about 24 KB) and keeps WiFi and Bluetooth from competing for the radio, but the configuration 
+     * page cannot be reached while a Bluetooth client is connected. See connect_WiFi() in main.cpp.
+     */
+    bool pause_wifi_with_bt = true;
+
+    /**
+     * @brief Seconds a Bluetooth client must have been connected before WiFi is paused (1 - 3600). Default 10.
+     */
+    uint16_t wifi_pause_after_s = 10;
+
+    /**
+     * @brief Seconds without a Bluetooth client before WiFi is resumed (1 - 3600). Default 30. 
+     * Keeps a Bluetooth link that comes and goes from taking WiFi down and up all the time.
+     */
+    uint16_t wifi_resume_after_s = 30;
+
+    /**
+     * @brief Seconds after the boot until which WiFi is not paused while the time has not been set from the time server 
+     * (0 - 600). Default 60. The host usually connects over Bluetooth within seconds of the boot, long before the time 
+     * server has answered, and pausing WiFi before that would leave the log lines without a date.
+     */
+    uint16_t wifi_time_wait_s = 60;
+
+    /**
+     * @brief Applies wifi_sleep to the WiFi station. Call it after the station was started.
+     */
+    void ApplyWifiSleep();
 
     /**
      * @brief The hostname

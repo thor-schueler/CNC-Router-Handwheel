@@ -21,6 +21,7 @@
     button { font: inherit; color: #e4e4e4; padding: 6px 16px; border: 1px solid #4a4a4a; border-radius: 3px;
       background: linear-gradient(#3a3a3a, #2f2f2f); cursor: pointer; }
     button:hover { background: linear-gradient(#444, #383838); }
+    .note { color: #e4b36a; border: 1px solid #5a4a2a; border-radius: 3px; padding: 8px 10px; margin: 0 0 12px; }
     #state { font-size: 12px; color: #9a9a9a; margin-top: 12px; min-height: 18px; }
   </style>
 </head>
@@ -28,7 +29,8 @@
   <div class="card">
     <img src="icons/icon-192x192.png" alt="">
     <h1>The handwheel is offline</h1>
-    <p>Make sure the handwheel is switched on and connected to Wi-Fi. This page reloads by itself when it answers again.</p>
+    <p class="note" id="note" hidden>Your changes were probably <b>not</b> saved. Enter them again when the handwheel answers.</p>
+    <p>Make sure the handwheel is switched on and connected to Wi-Fi. While a Bluetooth host is connected it pauses Wi-Fi, and it is back about half a minute after the host has disconnected. This page loads the configuration by itself when it answers again.</p>
     <button id="retry" type="button">Try again</button>
     <div id="state" aria-live="polite"></div>
   </div>
@@ -48,7 +50,8 @@
         .then(function (res) {
           // 502, 503 and 504 come from Caddy when the wheel is unreachable; anything else means it answered
           if (res.status === 502 || res.status === 503 || res.status === 504) { state.textContent = 'Still offline.'; return; }
-          location.reload();
+          // replace, not reload: after a save this page stands in for a form post, and a reload would send the form again
+          location.replace(location.href);
         })
         .catch(function () { state.textContent = 'Still offline.'; })
         .then(function () { clearTimeout(timer); busy = false; });
