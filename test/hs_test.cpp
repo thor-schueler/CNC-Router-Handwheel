@@ -23,5 +23,18 @@ int main(){
   CHK(!parse_host_status("",s)); CHK(!parse_host_status(nullptr,s));
   CHK(parse_host_status("<AVeryLongStateNameThatDoesNotFit|WPos:1,2,3>",s)&&strlen(s.state)==15&&s.has_wpos);
   CHK(parse_host_status("<Idle|WPos:-0.000,0.000,0.000>",s)&&s.has_wpos);
+  // accessory state
+  CHK(parse_host_status("<Idle|WPos:1,2,3|FS:0,0>",s)&&!s.has_accessory&&!s.spindle_on);
+  CHK(parse_host_status("<Idle|WPos:1,2,3|FS:0,0|A:>",s)&&s.has_accessory&&!s.spindle_on);
+  CHK(parse_host_status("<Run|WPos:1,2,3|FS:0,0|A:S>",s)&&s.has_accessory&&s.spindle_on);
+  CHK(parse_host_status("<Run|A:CF>",s)&&s.has_accessory&&s.spindle_on);
+  CHK(parse_host_status("<Run|A:FM>",s)&&s.has_accessory&&!s.spindle_on);
+  CHK(parse_host_status("<Idle|A:S|WPos:1,2,3>",s)&&s.spindle_on&&s.has_wpos);
+  CHK(parse_host_status("<Disconnected>",s)&&!s.has_accessory);
+  // gcode_has_m
+  CHK(gcode_has_m("M3 S6000 ; Start the spindle",3,4)&&gcode_has_m("m03",3,4)&&gcode_has_m("G0 Z5 M4 S100",3,4));
+  CHK(gcode_has_m("M5; Stop the spindle",5)&&gcode_has_m("M05",5)&&gcode_has_m("G0Z5M3",3,4));
+  CHK(!gcode_has_m("M30",3,4)&&!gcode_has_m("M5",3,4)&&!gcode_has_m("M3",5)&&!gcode_has_m("G1 X3",3,4));
+  CHK(!gcode_has_m("; M3",3,4)&&!gcode_has_m("G0 (M3 off) X1",3,4)&&gcode_has_m("(x) M3",3,4)&&!gcode_has_m(nullptr,3)&&!gcode_has_m("M",3));
   printf(fails?"FAILED %d\n":"ok\n",fails); return fails;
 }
