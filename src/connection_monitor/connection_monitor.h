@@ -10,6 +10,8 @@
 
 
 #define MONITORING_PERIOD 1000   // connection state and display refresh
+#define UPSTREAM_LOG_CONFIRM 3   // a change of where the position comes from is logged once it has lasted this many monitoring passes
+#define MONITOR_STALL_MS 500     // a gap this long between two passes of the monitor task is logged
 #define RX_POLL_PERIOD 50        // how often the host link is read; the bridge sends about 3 status lines a second and the UART buffer holds 256 bytes
 
 /**
@@ -60,7 +62,8 @@ class ConnectionMonitor
         bool has_usb = false;
         bool has_wifi = false;
         bool has_bt = false;
-        bool upstream = false;          // last known state of Wheel::upstream_active(), to log changes
+        bool upstream = false;          // last logged state of Wheel::upstream_active()
+        uint8_t upstream_changes = 0;   // passes in a row in which Wheel::upstream_active() differed from `upstream`
         
         TaskHandle_t monitor = NULL;
         

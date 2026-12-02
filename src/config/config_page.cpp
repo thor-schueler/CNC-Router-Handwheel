@@ -63,7 +63,6 @@ bool Config::Connect_Wifi()
     digitalWrite(LED_BUILTIN, HIGH); 
     if (this->password[0] == '\0') Logger.Info(F("No WiFi password set. Continue without..."));
     WiFi.begin(this->ssid.c_str(), this->password.c_str());
-    Logger.Info("");
     for (int i = 0; i <= 20; i += 1)
     {
       delay(500);

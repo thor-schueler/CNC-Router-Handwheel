@@ -244,10 +244,14 @@ Wheel::Wheel()
     _has_emergency = digitalRead(EMS);
 
     Logger.Info("....Create various tasks");
-    xTaskCreatePinnedToCore(extended_GPIO_watcher, "extendedGPIOWatcher", STACK_GPIO_WATCHER, this, 1, &_extendedGPIOWatcher, 0);
+    // The tasks that turn inputs into jogs, button presses and the emergency stop run on core 1, away from the WiFi and
+    // Bluetooth stacks on core 0, so radio traffic cannot delay them. The GPIO interrupts above are attached from this
+    // (core 1) context and so run there too: waking one of these tasks does not cross cores. They all block until an
+    // event, so they do not take time from the monitor (priority 1) on the same core. Only drawing stays on core 0.
+    xTaskCreatePinnedToCore(extended_GPIO_watcher, "extendedGPIOWatcher", STACK_GPIO_WATCHER, this, 1, &_extendedGPIOWatcher, 1);
     xTaskCreatePinnedToCore(display_runner, "displayRunner", STACK_DISPLAY_RUNNER, this, 1, &_displayRunner, 0);
-    xTaskCreatePinnedToCore(wheel_runner, "wheelRunner", STACK_WHEEL_RUNNER, this, 3, &_wheelRunner, 0);
-    xTaskCreatePinnedToCore(ems_change_runner, "emsRunner", STACK_EMS_RUNNER, this, 1, &_emsChangeRunner, 0);
+    xTaskCreatePinnedToCore(wheel_runner, "wheelRunner", STACK_WHEEL_RUNNER, this, 3, &_wheelRunner, 1);
+    xTaskCreatePinnedToCore(ems_change_runner, "emsRunner", STACK_EMS_RUNNER, this, 1, &_emsChangeRunner, 1);
     StackWatch::add("extendedGPIOWatcher", _extendedGPIOWatcher, STACK_GPIO_WATCHER);
     StackWatch::add("displayRunner", _displayRunner, STACK_DISPLAY_RUNNER);
     StackWatch::add("wheelRunner", _wheelRunner, STACK_WHEEL_RUNNER);
@@ -264,7 +268,21 @@ Wheel::Wheel()
 bool Wheel::upstream_active() const
 {
     uint32_t at = _upstream_at;
-    return accept_status && at != 0 && (millis() - at) < STATUS_FRESH_MS;
+    if(!accept_status || at == 0) return false;
+    // `at` is millis() | 1, which can be 1 ms ahead of millis() when read in the same millisecond it was written.
+    // Unsigned, that difference wraps to about 4 billion and reads as "stale" for that one call; compare signed.
+    return (int32_t)(millis() - at) < (int32_t)STATUS_FRESH_MS;
+}
+
+/**
+ * @brief Gets the age of the last usable status line. See the declaration.
+ */
+uint32_t Wheel::upstream_age_ms() const
+{
+    uint32_t at = _upstream_at;
+    if(at == 0) return UINT32_MAX;
+    int32_t age = (int32_t)(millis() - at);         // see upstream_active(): can be -1
+    return age < 0 ? 0 : (uint32_t)age;
 }
 
 /**
@@ -277,6 +295,15 @@ void Wheel::on_host_line(const char* line, HostLink::Transport from, void* ctx)
     HostStatus st;
     if(!parse_host_status(line, st)) return;            // PONG, ERR:..., anything else
     if(!accept_status) return;
+
+    // A status line that comes long after the previous one is logged with the gap. A late line followed at once by
+    // others means the host link delivered them in a burst; a stall of this task is logged by the connection monitor.
+    uint32_t now = millis();
+    if(_this->_status_rx_at != 0 && now - _this->_status_rx_at > 1000)
+    {
+        Logger.Info_f(F("Status line arrived %u ms after the previous one"), (unsigned)(now - _this->_status_rx_at));
+    }
+    _this->_status_rx_at = now;
 
     portENTER_CRITICAL(&_this->_pos_mux);
     if(st.disconnected || !st.has_wpos)

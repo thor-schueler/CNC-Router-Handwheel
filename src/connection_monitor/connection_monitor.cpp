@@ -49,8 +49,20 @@ void ConnectionMonitor::runner(void* args)
     ConnectionMonitor* _this = (ConnectionMonitor*)args;
     vTaskDelay(pdMS_TO_TICKS(100));
     uint32_t last_check = 0;
+    uint32_t last_pass = millis();
+    uint32_t last_stall_log = 0;
     while(true)
     {
+        // A pass normally comes every RX_POLL_PERIOD. A much longer gap means this task was held up (a blocked write,
+        // the display, another task), which delays the status lines it hands to the Wheel. Logged at most every 5 s.
+        uint32_t now = millis();
+        if(now - last_pass > MONITOR_STALL_MS && now - last_stall_log > 5000)
+        {
+            last_stall_log = now;
+            Logger.Info_f(F("Connection monitor was held up for %u ms"), (unsigned)(now - last_pass));
+        }
+        last_pass = now;
+
         // Read the host every pass. This drains the UART and Bluetooth buffers (so a stalled reader can neither 
         // keep has_usb true for ever nor make the buffer drop the newest bytes) and hands the status lines to the Wheel.
         HostLink::instance().poll_rx();
@@ -80,10 +92,20 @@ void ConnectionMonitor::runner(void* args)
             _this->_wheel->write_connection_status(_this->has_usb, _this->has_wifi, _this->has_bt);
 
             bool up = _this->_wheel->upstream_active();
-            if(up != _this->upstream)
+            // Log a change only once it has lasted UPSTREAM_LOG_CONFIRM passes: a status line that is late by a second
+            // flips upstream_active() for a moment and would otherwise log a pair of lines every few seconds.
+            if(up == _this->upstream) _this->upstream_changes = 0;
+            else if(++_this->upstream_changes >= UPSTREAM_LOG_CONFIRM)
             {
                 _this->upstream = up;
-                Logger.Info(up ? F("Position now follows the status from the host") : F("No status from the host: counting detents locally"));
+                _this->upstream_changes = 0;
+                if(up) Logger.Info(F("Position now follows the status from the host"));
+                else
+                {
+                    uint32_t age = _this->_wheel->upstream_age_ms();
+                    if(age == UINT32_MAX) Logger.Info(F("No status from the host: counting detents locally"));
+                    else Logger.Info_f(F("No status from the host for %u ms: counting detents locally"), (unsigned)age);
+                }
             }
         }
         vTaskDelay(pdMS_TO_TICKS(RX_POLL_PERIOD));
