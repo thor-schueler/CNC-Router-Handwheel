@@ -244,10 +244,14 @@ Wheel::Wheel()
     _has_emergency = digitalRead(EMS);
 
     Logger.Info("....Create various tasks");
-    xTaskCreatePinnedToCore(extended_GPIO_watcher, "extendedGPIOWatcher", STACK_GPIO_WATCHER, this, 1, &_extendedGPIOWatcher, 0);
+    // The tasks that turn inputs into jogs, button presses and the emergency stop run on core 1, away from the WiFi and
+    // Bluetooth stacks on core 0, so radio traffic cannot delay them. The GPIO interrupts above are attached from this
+    // (core 1) context and so run there too: waking one of these tasks does not cross cores. They all block until an
+    // event, so they do not take time from the monitor (priority 1) on the same core. Only drawing stays on core 0.
+    xTaskCreatePinnedToCore(extended_GPIO_watcher, "extendedGPIOWatcher", STACK_GPIO_WATCHER, this, 1, &_extendedGPIOWatcher, 1);
     xTaskCreatePinnedToCore(display_runner, "displayRunner", STACK_DISPLAY_RUNNER, this, 1, &_displayRunner, 0);
-    xTaskCreatePinnedToCore(wheel_runner, "wheelRunner", STACK_WHEEL_RUNNER, this, 3, &_wheelRunner, 0);
-    xTaskCreatePinnedToCore(ems_change_runner, "emsRunner", STACK_EMS_RUNNER, this, 1, &_emsChangeRunner, 0);
+    xTaskCreatePinnedToCore(wheel_runner, "wheelRunner", STACK_WHEEL_RUNNER, this, 3, &_wheelRunner, 1);
+    xTaskCreatePinnedToCore(ems_change_runner, "emsRunner", STACK_EMS_RUNNER, this, 1, &_emsChangeRunner, 1);
     StackWatch::add("extendedGPIOWatcher", _extendedGPIOWatcher, STACK_GPIO_WATCHER);
     StackWatch::add("displayRunner", _displayRunner, STACK_DISPLAY_RUNNER);
     StackWatch::add("wheelRunner", _wheelRunner, STACK_WHEEL_RUNNER);
