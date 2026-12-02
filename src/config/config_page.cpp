@@ -57,6 +57,23 @@ const char *PARAM_INPUT_bt_device_name = "BT_DEVICE_NAME";
 const char *PARAM_INPUT_hostname = "HOSTNAME";
 const char *PARAM_INPUT_enable_wifi = "ENABLE_WIFI";
 const char *PARAM_INPUT_enable_bt = "ENABLE_BT";
+const char *PARAM_INPUT_wifi_sleep = "WIFI_SLEEP";
+const char *PARAM_INPUT_pause_wifi = "PAUSE_WIFI_WITH_BT";
+const char *PARAM_INPUT_wifi_pause_after = "WIFI_PAUSE_AFTER";
+const char *PARAM_INPUT_wifi_resume_after = "WIFI_RESUME_AFTER";
+const char *PARAM_INPUT_wifi_time_wait = "WIFI_TIME_WAIT";
+
+/**
+ * @brief Brings a number of seconds into its range.
+ * @param value - the number
+ * @param lo - the smallest allowed value
+ * @param hi - the largest allowed value
+ * @return uint16_t - value, or lo or hi if it is outside
+ */
+static uint16_t clamp_seconds(long value, long lo, long hi)
+{
+  return (uint16_t)(value < lo ? lo : (value > hi ? hi : value));
+}
 const char *PARAM_INPUT_cancel_jog = "CANCEL_JOG";
 const char *PARAM_INPUT_accept_status = "ACCEPT_STATUS";
 const char *PARAM_INPUT_suppress_logging = "SUPPRESS_LOGGING";
@@ -103,6 +120,7 @@ bool Config::Connect_Wifi()
     digitalWrite(LED_BUILTIN, HIGH); 
     if (this->password[0] == '\0') Logger.Info(F("No WiFi password set. Continue without..."));
     WiFi.begin(this->ssid.c_str(), this->password.c_str());
+    this->ApplyWifiSleep();
     Logger.Info("");
     for (int i = 0; i <= 20; i += 1)
     {
@@ -176,6 +194,10 @@ void Config::Print()
   Logger.Info_f(F("SSID Password: %s"), password.length() > 0 ? F("******") : F(""));
   Logger.Info_f(F("Enable Bluetooth: %s"), this->enable_bt ? F("Yes") : F("No"));
   Logger.Info_f(F("Bluetooth Device Name: %s"), this->bt_device_name.c_str());
+  Logger.Info_f(F("WIFI sleep: %s"), this->wifi_sleep ? F("Yes") : F("No"));
+  Logger.Info_f(F("Pause WIFI with Bluetooth: %s (after %us, resume after %us, time server wait %us)"), 
+    this->pause_wifi_with_bt ? F("Yes") : F("No"), (unsigned)this->wifi_pause_after_s, (unsigned)this->wifi_resume_after_s, 
+    (unsigned)this->wifi_time_wait_s);
   Logger.Info_f(F("Serial Baud Rate: %u"), baud_rate);
   Logger.Info_f(F("Cancel jog on direction change: %s"), this->cancel_jog_on_change ? F("Yes") : F("No"));
   Logger.Info_f(F("Accept status from host: %s"), this->accept_status ? F("Yes") : F("No"));
@@ -206,7 +228,7 @@ bool Config::StartConfigMode()
   {
     Logger.Info_f(F("Configuration mode: joining WiFi %s as a station..."), this->ssid.c_str());
     WiFi.mode(WIFI_STA);
-    WiFi.setSleep(false);                         // modem sleep adds latency to every request
+    this->ApplyWifiSleep();
     for(int attempt = 0; attempt < STA_JOIN_ATTEMPTS && !WiFi.isConnected(); attempt++) this->Connect_Wifi();
     if(WiFi.isConnected())
     {
@@ -279,6 +301,8 @@ void Config::StartServer()
     }
     this->enable_wifi = request->hasParam(PARAM_INPUT_enable_wifi, true);
     this->enable_bt = request->hasParam(PARAM_INPUT_enable_bt, true);
+    this->wifi_sleep = request->hasParam(PARAM_INPUT_wifi_sleep, true);
+    this->pause_wifi_with_bt = request->hasParam(PARAM_INPUT_pause_wifi, true);
     this->cancel_jog_on_change = request->hasParam(PARAM_INPUT_cancel_jog, true);
     Wheel::cancel_jog_on_change = this->cancel_jog_on_change;     // takes effect at once, no restart needed
     this->accept_status = request->hasParam(PARAM_INPUT_accept_status, true);
@@ -295,6 +319,9 @@ void Config::StartServer()
       else if (strcmp(p->name().c_str(), PARAM_INPUT_hostname) == 0) this->hostname = String(p->value());
       else if (strcmp(p->name().c_str(), PARAM_INPUT_bt_device_name) == 0) this->bt_device_name = String(p->value());
       else if (strcmp(p->name().c_str(), PARAM_INPUT_baudrate) == 0) this->baud_rate = (uint32_t)strtol((p->value()).c_str(), NULL, 10);
+      else if (strcmp(p->name().c_str(), PARAM_INPUT_wifi_pause_after) == 0) this->wifi_pause_after_s = clamp_seconds(strtol(p->value().c_str(), NULL, 10), 1, 3600);
+      else if (strcmp(p->name().c_str(), PARAM_INPUT_wifi_resume_after) == 0) this->wifi_resume_after_s = clamp_seconds(strtol(p->value().c_str(), NULL, 10), 1, 3600);
+      else if (strcmp(p->name().c_str(), PARAM_INPUT_wifi_time_wait) == 0) this->wifi_time_wait_s = clamp_seconds(strtol(p->value().c_str(), NULL, 10), 0, 600);
       else
       {
         int idx; bool is_name, is_alt, zx, zy, zz;
@@ -312,6 +339,7 @@ void Config::StartServer()
       }
     }
     Command_t::merge(&Wheel::Commands, &this->Commands, true);
+    if(WiFi.isConnected()) this->ApplyWifiSleep();       // takes effect at once
     this->write_values_to_eeprom();
     this->Print();
     request->send_P(200, "text/html", index_html, [=](const String &var){
@@ -343,6 +371,14 @@ void Config::StartServer()
     });
   }
   server.begin();
+}
+
+/**
+ * @brief Applies wifi_sleep to the WiFi station: modem sleep on or off. Call it after the station was started.
+ */
+void Config::ApplyWifiSleep()
+{
+  WiFi.setSleep(this->wifi_sleep);
 }
 
 /**
@@ -404,6 +440,11 @@ String Config::processor(const String &var)
   if (var == "HOSTNAME") return this->hostname;  
   if (var == "ENABLE_WIFI") return this->enable_wifi ? F("checked") : F("");
   if (var == "ENABLE_BT") return this->enable_bt ? F("checked") : F("");
+  if (var == "WIFI_SLEEP") return this->wifi_sleep ? F("checked") : F("");
+  if (var == "PAUSE_WIFI_WITH_BT") return this->pause_wifi_with_bt ? F("checked") : F("");
+  if (var == "WIFI_PAUSE_AFTER") return String(this->wifi_pause_after_s);
+  if (var == "WIFI_RESUME_AFTER") return String(this->wifi_resume_after_s);
+  if (var == "WIFI_TIME_WAIT") return String(this->wifi_time_wait_s);
   if (var == "CANCEL_JOG") return this->cancel_jog_on_change ? F("checked") : F("");
   if (var == "ACCEPT_STATUS") return this->accept_status ? F("checked") : F("");
   if (var == "SUPPRESS_LOGGING") return this->suppress_logging ? F("checked") : F("");
@@ -479,6 +520,11 @@ void Config::read_values_from_eeprom(bool print)
     deserializeJson(d, s);
     this->enable_wifi = d["enable_wifi"]; 
     this->enable_bt = d["enable_bt"];
+    this->wifi_sleep = d["wifi_sleep"] | true;                // the next five are absent in configurations saved by older firmware
+    this->pause_wifi_with_bt = d["pause_wifi_with_bt"] | true;
+    this->wifi_pause_after_s = clamp_seconds(d["wifi_pause_after_s"] | 10, 1, 3600);
+    this->wifi_resume_after_s = clamp_seconds(d["wifi_resume_after_s"] | 30, 1, 3600);
+    this->wifi_time_wait_s = clamp_seconds(d["wifi_time_wait_s"] | 60, 0, 600);
     this->hostname = String(d["hostname"].as<String>());
     this->bt_device_name = String(d["bt_device_name"].as<String>());
     this->ssid = String(d["ssid"].as<String>());
@@ -552,6 +598,11 @@ void Config::write_values_to_eeprom()
   DynamicJsonDocument config = DynamicJsonDocument(EEPROM_SIZE);
   config["enable_wifi"] = this->enable_wifi;
   config["enable_bt"] = this->enable_bt;
+  config["wifi_sleep"] = this->wifi_sleep;
+  config["pause_wifi_with_bt"] = this->pause_wifi_with_bt;
+  config["wifi_pause_after_s"] = this->wifi_pause_after_s;
+  config["wifi_resume_after_s"] = this->wifi_resume_after_s;
+  config["wifi_time_wait_s"] = this->wifi_time_wait_s;
   config["hostname"] = this->hostname;
   config["bt_device_name"] = this->bt_device_name;
   config["ssid"] = this->ssid;

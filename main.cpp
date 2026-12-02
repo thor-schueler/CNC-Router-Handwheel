@@ -36,13 +36,11 @@
 
 #define AP_ENABLE_PIN 5
 #define WIFI_TASK_STACK 2560
-#define WIFI_PAUSE_AFTER_BT_MS 10000    // a Bluetooth client must have been connected this long before WiFi is paused
-#define WIFI_RESUME_AFTER_BT_MS 30000   // WiFi resumes after no Bluetooth client has been seen for this long
-#define WIFI_PAUSE_MIN_UPTIME_MS 60000  // WiFi is not paused before the time is set or this much time has passed since boot
 #define WIFI_RETRY_ROUND_MS 5000        // pause between rounds of connection attempts
 #define TIME_RETRY_MS 60000             // pause between requests to the time server when it did not answer
 #define LOW_HEAP_BYTES (12 * 1024)  // free internal heap below this makes the status "warn". Not a percentage: Bluetooth and
-                                    // Wi-Fi permanently take most of the heap, so 18 KB free is normal with both on.
+                                    // Wi-Fi permanently take most of the heap (about 26 KB free after the boot, 20 KB with a
+                                    // Bluetooth client and WiFi, 36 KB with the client and WiFi paused).
 
 /**
 + * @brief Note on the UART clock. On the original ESP32 (and the ESP32-S2) the Arduino core runs the UART from the 
@@ -81,13 +79,13 @@ static void log_heap(const char* what)
  * down, tries to (re)connect (a round of up to 6 attempts, at most every WIFI_RETRY_ROUND_MS). It runs for the lifetime 
  * of the firmware and never returns.
  * 
- * While a Bluetooth client is connected, the WiFi station is taken down to give its memory back (the Bluetooth connection
- * costs about 7 KB and the heap is tight). Bluetooth client and WiFi are not needed at the same time: the configuration page is 
- * for when no host is connected. The rules:
- *   - WiFi is paused once a Bluetooth client has been connected for WIFI_PAUSE_AFTER_BT_MS, but not before the time has 
- *     been set from the time server (or WIFI_PAUSE_MIN_UPTIME_MS have passed, in case there is no time server). The 
- *     host usually connects within seconds of the boot, long before the time server has answered.
- *   - It resumes after no Bluetooth client has been seen for WIFI_RESUME_AFTER_BT_MS. The delay keeps a Bluetooth link 
+ * With config.pause_wifi_with_bt, the WiFi station is taken down while a Bluetooth client is connected. That gives its
+ * memory back (WiFi uses about 24 KB, the Bluetooth connection about 7 KB) and keeps the two from competing for the radio. 
+ * The configuration page is for when no host is connected. The rules (all times are set on the configuration page):
+ *   - WiFi is paused once a Bluetooth client has been connected for config.wifi_pause_after_s, but not before the time has 
+ *     been set from the time server (or config.wifi_time_wait_s have passed since the boot, in case there is no time 
+ *     server). The host usually connects within seconds of the boot, long before the time server has answered.
+ *   - It resumes after no Bluetooth client has been seen for config.wifi_resume_after_s. The delay keeps a Bluetooth link 
  *     that comes and goes from taking WiFi down and up all the time.
  * Pausing stops the station only. The web server keeps its routes and its listening socket and serves again 
  * once WiFi is back. The access point mode has no connector task and is not affected.
@@ -107,6 +105,9 @@ void connect_WiFi(void* args)
   {  
     uint32_t now = millis();
     bool client = bt.hasClient();
+    const uint32_t pause_after = (uint32_t)config.wifi_pause_after_s * 1000UL;      // read every pass: a saved change applies at once
+    const uint32_t resume_after = (uint32_t)config.wifi_resume_after_s * 1000UL;
+    const uint32_t time_wait = (uint32_t)config.wifi_time_wait_s * 1000UL;
     if(client)
     {
       if(bt_since == 0) bt_since = now;
@@ -120,7 +121,7 @@ void connect_WiFi(void* args)
 
     if(!wifi_paused)
     {
-      if(client && now - bt_since >= WIFI_PAUSE_AFTER_BT_MS && (time_set || now >= WIFI_PAUSE_MIN_UPTIME_MS))
+      if(config.pause_wifi_with_bt && client && now - bt_since >= pause_after && (time_set || now >= time_wait))
       {
         log_heap("before pausing WiFi");
         Logger.Info(F("Bluetooth client connected: pausing WiFi (the configuration page is not available until it leaves)"));
@@ -132,14 +133,14 @@ void connect_WiFi(void* args)
         log_heap("after pausing WiFi");
       }
     }
-    else if(!client && now - bt_gone_since >= WIFI_RESUME_AFTER_BT_MS)
+    else if(!client && now - bt_gone_since >= resume_after)
     {
       log_heap("before resuming WiFi");
       Logger.Info(F("No Bluetooth client: resuming WiFi"));
       if(wheel != NULL) wheel->write_status_message(F("No Bluetooth client: resuming WiFi"));
       if(WiFi.mode(WIFI_STA))
       {
-        WiFi.setSleep(false);                       // as in configuration mode: modem sleep adds latency to every request
+        config.ApplyWifiSleep();
         wifi_paused = false;
         last_round = 0;                             // connect right away
         log_heap("after resuming WiFi");
@@ -151,7 +152,7 @@ void connect_WiFi(void* args)
         Logger.Error(F("WiFi did not restart"));
         log_heap("after failed WiFi restart");
         if(++restart_failures >= 3) ESP.restart();
-        bt_gone_since = now - WIFI_RESUME_AFTER_BT_MS + 5000;   // next try in 5 seconds
+        bt_gone_since = now - resume_after + 5000;  // next try in 5 seconds
       }
     }
 
