@@ -39,6 +39,12 @@ const char index_html[] PROGMEM = R"rawliteral(
       padding: 10px 16px; display: flex; align-items: center; gap: 10px;
     }
     header.bar h1 { margin: 0; font-size: 18px; font-weight: 500; color: var(--text); }
+    header.bar .refresh {
+      margin-left: auto; color: var(--text); text-decoration: none; padding: 4px 14px;
+      border: 1px solid var(--border-strong); border-radius: 3px;
+      background: linear-gradient(var(--btn-top), var(--btn-bottom));
+    }
+    header.bar .refresh:hover { background: linear-gradient(var(--btn-hover-top), var(--btn-hover-bottom)); }
     main { max-width: 1180px; margin: 0 auto; padding: 16px; }
     .widget {
       background: var(--surface); border: 1px solid var(--border); border-radius: 3px;
@@ -84,6 +90,7 @@ const char index_html[] PROGMEM = R"rawliteral(
 <body>
   <header class="bar">
     <h1>CNC Wheel Configuration</h1>
+    <a class="refresh" href="/">Refresh</a>
   </header>
   <main>
     <form action="/" method="post">

@@ -1,13 +1,14 @@
 // Minimal service worker for the handwheel configuration page.
 // The page itself is served by the ESP32 behind Caddy (see Caddyfile). This worker only does two things:
-//   1. when the wheel does not answer, show offline.html instead of the browser's error page, and
+//   1. when the wheel does not answer, show offline.html instead of the browser's error page (also for a save: the
+//      page then says the changes were not saved), and
 //   2. keep that offline page (and the icons) cached.
 // The config page is a live form, so it is never cached.
 //
 // To ship a change to this file or to offline.html, bump VERSION: the browser fetches sw.js on every start
 // and installs the new worker, which replaces the old cache.
 
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE_PREFIX = 'wheel-offline-';
 const CACHE = CACHE_PREFIX + VERSION;
 const FETCH_TIMEOUT_MS = 8000;
@@ -40,6 +41,15 @@ function offlinePage() {
   return caches.open(CACHE).then((cache) => cache.match(OFFLINE_URL));
 }
 
+// The offline page with its "not saved" note switched on, for a form post the wheel did not answer.
+function notSavedPage() {
+  return offlinePage().then((page) => {
+    if (!page) { return Response.error(); }
+    return page.text().then((html) => new Response(html.replace('id="note" hidden', 'id="note"'),
+      { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+  });
+}
+
 function fetchWithTimeout(request) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -48,9 +58,20 @@ function fetchWithTimeout(request) {
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-  // Only page loads (GET navigations) get the offline fallback. Form posts, downloads and sub-resources
-  // go straight to the network untouched.
-  if (request.method !== 'GET' || request.mode !== 'navigate') {
+  // Only page loads and the save of the config form (navigations) get the offline fallback. Downloads and
+  // sub-resources go straight to the network untouched.
+  if (request.mode !== 'navigate') {
+    return;
+  }
+  if (request.method === 'POST') {
+    event.respondWith(
+      fetchWithTimeout(request)
+        .then((response) => (isUnreachable(response) ? notSavedPage().then((page) => page || response) : response))
+        .catch(() => notSavedPage().then((page) => page || Response.error()))
+    );
+    return;
+  }
+  if (request.method !== 'GET') {
     return;
   }
   event.respondWith(

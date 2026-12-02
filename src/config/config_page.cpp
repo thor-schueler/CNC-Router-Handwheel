@@ -285,7 +285,7 @@ void Config::StartServer()
     request->send(404, "text/plain", "Not found");
   });
   server.on("/", HTTP_GET, [=](AsyncWebServerRequest *request) {
-    this->values_saved = false;
+    this->values_saved = request->hasParam("saved");       // set by the redirect that follows a save, see the POST handler
     request->send_P(200, "text/html", index_html, [=](const String &var){
       return this->processor(var);
     });
@@ -342,9 +342,12 @@ void Config::StartServer()
     if(WiFi.isConnected()) this->ApplyWifiSleep();       // takes effect at once
     this->write_values_to_eeprom();
     this->Print();
-    request->send_P(200, "text/html", index_html, [=](const String &var){
-      return this->processor(var);
-    });
+    // Answer a save with a redirect to the page (Post/Redirect/Get). Showing the page as the answer to the POST left 
+    // the browser with a form post as its current page: a reload, which is all an installed app has, asked to send the 
+    // form again.
+    AsyncWebServerResponse *response = request->beginResponse(303);
+    response->addHeader("Location", "/?saved=1");
+    request->send(response);
     if(this->baud_rate != baudrate) ESP.restart();
   });
   this->server.on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest *request){
