@@ -67,8 +67,36 @@ bool parse_host_status(const char* line, HostStatus& out)
             st.feed = strtof(p + 3, &e);
             if(e != p + 3 && e < f_end && *e == ',') { st.spindle = strtof(e + 1, nullptr); st.has_feed = true; }
         }
+        else if(f_end - p >= 2 && strncmp(p, "A:", 2) == 0)
+        {
+            st.has_accessory = true;                // "A:" with nothing after it means nothing is on
+            for(const char* c = p + 2; c < f_end; c++) if(*c == 'S' || *c == 'C') st.spindle_on = true;
+        }
         p = f_end;
     }
     out = st;
     return true;
+}
+
+/**
+ * @brief Tells whether a gcode line contains an M word with one of two numbers. See the declaration.
+ */
+bool gcode_has_m(const char* g, int a, int b)
+{
+    if(g == nullptr) return false;
+    int depth = 0;
+    for(; *g; g++)
+    {
+        if(*g == ';' && depth == 0) break;
+        if(*g == '(') { depth++; continue; }
+        if(*g == ')') { if(depth > 0) depth--; continue; }
+        if(depth > 0 || (*g != 'M' && *g != 'm')) continue;
+        const char* d = g + 1;
+        if(*d < '0' || *d > '9') continue;
+        int n = 0;
+        while(*d >= '0' && *d <= '9' && n < 1000) { n = n * 10 + (*d - '0'); d++; }
+        if(n == a || n == b) return true;
+        g = d - 1;
+    }
+    return false;
 }

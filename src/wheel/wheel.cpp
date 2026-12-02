@@ -322,6 +322,36 @@ void Wheel::on_host_line(const char* line, HostLink::Transport from, void* ctx)
         _this->_upstream_at = millis() | 1;             // never 0: 0 means "none"
     }
     portEXIT_CRITICAL(&_this->_pos_mux);
+
+    // The spindle toggle button follows the machine whenever the machine's spindle state changes (and with the first
+    // status after the bridge has been away): the press has already flipped the state, so the status that confirms it
+    // changes nothing, and a stale accessory report right after a press does not undo it as there is no change to act on.
+    if(st.disconnected) _this->_host_spindle = -1;
+    else if(st.has_accessory && (int8_t)st.spindle_on != _this->_host_spindle)
+    {
+        _this->_host_spindle = st.spindle_on ? 1 : 0;
+        _this->sync_spindle_toggle(st.spindle_on);
+    }
+}
+
+/**
+ * @brief Brings the toggle state of the spindle button in step with the machine. See the declaration.
+ */
+void Wheel::sync_spindle_toggle(bool on)
+{
+    uint16_t mask = 0;
+    for(uint8_t i = 0; i < 12; i++)
+    {
+        auto it = Commands.find(i);
+        if(it == Commands.end()) continue;
+        if(gcode_has_m(it->second._command_on.c_str(), 3, 4) && gcode_has_m(it->second._command_off.c_str(), 5)) mask |= (1 << i);
+    }
+    if(mask == 0) return;
+    portENTER_CRITICAL(&_pos_mux);
+    uint16_t before = _command_state;
+    _command_state = on ? (_command_state | mask) : (_command_state & ~mask);
+    portEXIT_CRITICAL(&_pos_mux);
+    if(before != _command_state) Logger.Info_f(F("Spindle toggle follows the machine: spindle %s"), on ? "on" : "off");
 }
 
 /**
@@ -401,7 +431,9 @@ void Wheel::extended_GPIO_watcher(void* args)
                                     // (multi-line commands containing 0x0A are fine,
                                     //they go out as one locked write sequence; no flush)
                             
+                            portENTER_CRITICAL(&_this->_pos_mux);
                             _this->_command_state ^= (1 << i);
+                            portEXIT_CRITICAL(&_this->_pos_mux);
 
                             // with status from the host the next status line shows the new zero; only count locally without it
                             portENTER_CRITICAL(&_this->_pos_mux);
